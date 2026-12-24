@@ -11,6 +11,7 @@ import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
@@ -20,18 +21,21 @@ import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.KeyStroke;
 
-/** 한 달 달력. 기록이 있는 날에는 경로 모양, 거리, 제목을 보여 준다. */
+/** 한 달 달력. 기록이 있는 날에는 경로 모양, 거리, 사진, 제목을 보여 준다. */
 final class CalendarPanel extends JComponent {
     private static final int HEADER = 32;
     private static final String[] DAYS = {"일", "월", "화", "수", "목", "금", "토"};
 
     private final Consumer<LocalDate> onSelect;
+    private final Runnable onWrite;
     private LocalDate selected = LocalDate.now();
     private Map<LocalDate, DayRecord> records = Map.of();
 
-    /** @param onOpenMap 선택한 날짜의 경로를 지도에서 열 때 부른다. */
-    CalendarPanel(Consumer<LocalDate> onSelect, Runnable onOpenMap) {
+    /** @param onOpenMap 선택한 날짜의 경로를 지도에서 열 때 부른다.
+     *  @param onWrite 날짜를 두 번 클릭해 일기를 쓰려 할 때 부른다. */
+    CalendarPanel(Consumer<LocalDate> onSelect, Runnable onOpenMap, Runnable onWrite) {
         this.onSelect = onSelect;
+        this.onWrite = onWrite;
         setPreferredSize(new Dimension(780, 640));
         setMinimumSize(new Dimension(420, 360));
         setFocusable(true);
@@ -44,7 +48,9 @@ final class CalendarPanel extends JComponent {
                 if (date == null) return;
                 boolean route = onRoute(e);
                 onSelect.accept(date);
-                if (route && date.equals(selected)) onOpenMap.run();
+                if (!date.equals(selected)) return;
+                if (route) onOpenMap.run();
+                else if (e.getClickCount() == 2) CalendarPanel.this.onWrite.run();
             }
         });
         setToolTipText(""); // 툴팁 사용. 내용은 getToolTipText에서 정한다.
@@ -182,6 +188,7 @@ final class CalendarPanel extends JComponent {
                 g.drawString(distance, r.x + r.width - 9 - g.getFontMetrics().stringWidth(distance), r.y + 22);
                 Theme.paintRoutes(g, tracks, routeArea(r), 1.8f, false);
             }
+            paintPhoto(g, record, routeArea(r));
             g.setFont(Theme.font(Font.PLAIN, 12));
             g.setColor(Theme.TEXT);
             g.drawString(fit(record.headline(), g.getFontMetrics(), r.width - 18), r.x + 10, r.y + r.height - 10);
@@ -191,6 +198,19 @@ final class CalendarPanel extends JComponent {
             g.drawRect(r.x + 1, r.y + 1, r.width - 3, r.height - 3);
         }
         g.dispose();
+    }
+
+    /** 그날의 첫 사진. 경로가 있으면 경로를 가리지 않게 구석에 작게 그린다. */
+    private static void paintPhoto(Graphics2D g, DayRecord record, Rectangle area) {
+        BufferedImage image = record.photos().isEmpty() ? null : Photos.cached(record.photos().get(0));
+        if (image == null || area.width < 20 || area.height < 20) return;
+        Rectangle box = area;
+        if (!record.summaries().isEmpty()) {
+            if (area.width < 75) return;
+            int size = Math.min(30, area.height);
+            box = new Rectangle(area.x + area.width + 6 - size, area.y + area.height - size, size, size);
+        }
+        PhotoStrip.paintCover(g, image, box);
     }
 
     private static String fit(String text, FontMetrics metrics, int width) {

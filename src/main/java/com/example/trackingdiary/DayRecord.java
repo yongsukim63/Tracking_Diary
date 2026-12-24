@@ -1,11 +1,12 @@
 package com.example.trackingdiary;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 
 /** 화면에 보여 줄 하루치 기록. */
-record DayRecord(String text, List<DiaryStore.Track> tracks) {
-    static final DayRecord EMPTY = new DayRecord("", List.of());
+record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos) {
+    static final DayRecord EMPTY = new DayRecord("", List.of(), List.of());
 
     List<TrackSummary> summaries() {
         return tracks.stream().map(DiaryStore.Track::summary).filter(Objects::nonNull).toList();

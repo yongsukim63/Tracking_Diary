@@ -2,6 +2,8 @@ package com.example.trackingdiary;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,6 +11,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -91,7 +94,7 @@ class TrackingDiaryTest {
                 ▶ 거 리 : 약 11.1 km (GPS 오차포함)
                 ▶ 신 발 :\s
                 ▶ 발 자 취 : 광성3리종점 ~ 공덕고개 ~ 주차장(29번도로)""", draft);
-        assertEquals("봉수지맥1구간(광성3리종점~주차장)", new DayRecord(draft, List.of()).headline());
+        assertEquals("봉수지맥1구간(광성3리종점~주차장)", new DayRecord(draft, List.of(), List.of()).headline());
     }
 
     @Test
@@ -120,6 +123,59 @@ class TrackingDiaryTest {
         assertEquals("일기", store.readText(day));
         store.writeText(day, " ");
         assertFalse(Files.exists(store.root().resolve("2026-05-03")));
+    }
+
+    private Path photo(String name, int w, int h, int orientation) throws IOException {
+        BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w / 2; x++) image.setRGB(x, y, 0xFF0000); // 왼쪽 절반이 빨강
+        ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+        ImageIO.write(image, "jpg", jpeg);
+        byte[] exif = {(byte) 0xFF, (byte) 0xE1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8,
+                0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, (byte) orientation, 0, 0, 0, 0, 0, 0};
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(jpeg.toByteArray(), 0, 2);
+        out.write(exif);
+        out.write(jpeg.toByteArray(), 2, jpeg.size() - 2);
+        return Files.write(temp.resolve(name), out.toByteArray());
+    }
+
+    private static boolean red(BufferedImage image, double x, double y) {
+        return (image.getRGB((int) (x * image.getWidth()), (int) (y * image.getHeight())) >> 16 & 255) > 128;
+    }
+
+    @Test
+    void turnsPhotosUpright() throws IOException {
+        // 방향 값마다 원본의 왼쪽(빨강)이 가야 할 곳: 위, 아래, 왼쪽, 오른쪽
+        double[][] expected = {{.1, .5}, {.9, .5}, {.9, .5}, {.1, .5}, {.5, .1}, {.5, .1}, {.5, .9}, {.5, .9}};
+        for (int o = 1; o <= 8; o++) {
+            BufferedImage image = Photos.load(photo("o" + o + ".jpg", 800, 400, o), 200);
+            assertEquals(o < 5 ? 200 : 100, image.getWidth(), "방향 " + o);
+            assertEquals(o < 5 ? 100 : 200, image.getHeight(), "방향 " + o);
+            double x = expected[o - 1][0], y = expected[o - 1][1];
+            assertTrue(red(image, x, y), "방향 " + o);
+            assertFalse(red(image, 1 - x, 1 - y), "방향 " + o);
+        }
+    }
+
+    @Test
+    void storesPhotosByDate() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        Path file = photo("정상.JPG", 40, 20, 1);
+        assertTrue(store.addPhoto(day, file));
+        assertFalse(store.addPhoto(day, file), "같은 사진은 한 번만");
+        photo("정상.JPG", 60, 20, 1);
+        assertTrue(store.addPhoto(day, file), "이름이 같아도 내용이 다르면 보관");
+        assertEquals(2, store.photos(day).size());
+        assertEquals(List.of(), store.tracks(day));
+        assertEquals(List.of(), store.photos(day.plusDays(1)));
+        assertThrows(IOException.class, () -> store.addPhoto(day, Files.writeString(temp.resolve("a.jpg"), "hello")));
+        assertThrows(IOException.class, () -> store.addPhoto(day, Files.writeString(temp.resolve("a.heic"), "hello")));
+
+        store.writeText(day, "일기");
+        for (Path photo : store.photos(day)) store.removePhoto(photo);
+        assertEquals("일기", store.readText(day));
+        assertTrue(Files.exists(file), "원본은 남는다");
     }
 
     @Test

@@ -37,8 +37,9 @@ final class MainFrame extends JFrame {
     private record Imported(LocalDate date, TrackSummary summary, ZoneId zone) {}
 
     private final DiaryStore store;
-    private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap);
-    private final DiaryPanel diary = new DiaryPanel(this::edited, this::removeTrack, this::openMap);
+    private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
+    private final DiaryPanel diary = new DiaryPanel(this::edited, this::removeTrack, this::openMap,
+            this::choosePhotos, this::openPhoto);
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final MapPanel map;
@@ -52,6 +53,7 @@ final class MainFrame extends JFrame {
     private int loadId;
     private boolean dirty;
     private File lastFolder;
+    private File lastPhotoFolder;
 
     MainFrame(DiaryStore store) {
         super("트래킹 다이어리");
@@ -88,7 +90,7 @@ final class MainFrame extends JFrame {
         root.add(map, "map");
         add(root);
 
-        setTransferHandler(new GpxDropHandler());
+        setTransferHandler(new FileDropHandler());
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
@@ -132,7 +134,7 @@ final class MainFrame extends JFrame {
 
     private void refresh() {
         calendar.show(selected, records);
-        diary.showTracks(records.getOrDefault(selected, DayRecord.EMPTY));
+        diary.showRecord(records.getOrDefault(selected, DayRecord.EMPTY));
     }
 
     private void loadMonth() {
@@ -146,7 +148,8 @@ final class MainFrame extends JFrame {
                 for (int day = 1; day <= month.lengthOfMonth(); day++) {
                     LocalDate date = month.atDay(day);
                     try {
-                        DayRecord record = new DayRecord(store.readText(date), store.tracks(date));
+                        DayRecord record = new DayRecord(store.readText(date), store.tracks(date), store.photos(date));
+                        if (!record.photos().isEmpty()) loadCover(record.photos().get(0));
                         if (!record.equals(DayRecord.EMPTY)) result.put(date, record);
                     } catch (IOException e) {
                         // 읽지 못한 날은 비워 둔다. 그 날짜를 선택하면 오류를 보여 준다.
@@ -169,6 +172,19 @@ final class MainFrame extends JFrame {
         }.execute();
     }
 
+    /** 달력에 그릴 첫 사진을 미리 읽는다. */
+    private static void loadCover(Path photo) {
+        try {
+            Photos.thumbnail(photo);
+        } catch (IOException e) {
+            // 열 수 없는 사진은 달력에 그리지 않는다.
+        }
+    }
+
+    private void write() {
+        diary.startWriting();
+    }
+
     private void edited() {
         dirty = true;
         diary.setStatus("입력 중…");
@@ -188,7 +204,7 @@ final class MainFrame extends JFrame {
         }
         dirty = false;
         DayRecord old = records.getOrDefault(selected, DayRecord.EMPTY);
-        records.put(selected, new DayRecord(text, old.tracks()));
+        records.put(selected, new DayRecord(text, old.tracks(), old.photos()));
         calendar.show(selected, records);
         diary.setStatus("저장됨");
         return true;
@@ -259,6 +275,73 @@ final class MainFrame extends JFrame {
         }.execute();
     }
 
+    private void choosePhotos() {
+        JFileChooser chooser = new JFileChooser(lastPhotoFolder);
+        chooser.setDialogTitle("사진 선택");
+        chooser.setMultiSelectionEnabled(true);
+        chooser.setFileFilter(new FileNameExtensionFilter("사진 (JPG, PNG, GIF, BMP)", Photos.extensions()));
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            lastPhotoFolder = chooser.getCurrentDirectory();
+            importPhotos(Arrays.asList(chooser.getSelectedFiles()));
+        }
+    }
+
+    /** 선택한 날짜에 사진을 보관한다. */
+    void importPhotos(List<File> files) {
+        LocalDate date = selected;
+        List<String> notices = new ArrayList<>();
+        diary.setStatus("사진을 추가하는 중…");
+        new SwingWorker<Integer, Void>() {
+            @Override
+            protected Integer doInBackground() {
+                int added = 0;
+                for (File file : files) {
+                    try {
+                        if (store.addPhoto(date, file.toPath())) added++;
+                        else notices.add(file.getName() + ": " + date + "에 이미 있는 사진입니다.");
+                    } catch (IOException | RuntimeException e) {
+                        notices.add(file.getName() + ": " + e.getMessage());
+                    }
+                }
+                return added;
+            }
+
+            @Override
+            protected void done() {
+                int added = 0;
+                try {
+                    added = get();
+                } catch (InterruptedException | ExecutionException e) {
+                    notices.add(e.getMessage());
+                }
+                diary.setStatus(added == 0 ? "" : date + "에 사진 " + added + "장을 추가했습니다.");
+                if (added > 0 && save()) loadMonth();
+                if (!notices.isEmpty()) {
+                    JOptionPane.showMessageDialog(MainFrame.this, String.join("\n", notices),
+                            "사진 추가", JOptionPane.INFORMATION_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    private void openPhoto(int index) {
+        List<Path> photos = records.getOrDefault(selected, DayRecord.EMPTY).photos();
+        if (index < photos.size()) new PhotoViewer(this, photos, index, this::removePhoto).setVisible(true);
+    }
+
+    private boolean removePhoto(Path photo) {
+        if (!confirm("이 날짜에 보관된 사진을 삭제할까요?\n가져온 원본 파일은 그대로 남습니다.") || !save()) return false;
+        try {
+            store.removePhoto(photo);
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(this, "삭제하지 못했습니다: " + e.getMessage(), getTitle(),
+                    JOptionPane.WARNING_MESSAGE);
+            return false;
+        }
+        loadMonth();
+        return true;
+    }
+
     private void showCalendar() {
         cards.show(root, "calendar");
         calendar.requestFocusInWindow();
@@ -299,7 +382,7 @@ final class MainFrame extends JFrame {
     }
 
     private void removeTrack(DiaryStore.Track track) {
-        if (!confirm("이 날짜에 보관된 GPX 기록을 삭제할까요?\n일기 글과 원본 파일은 그대로 남습니다.")) return;
+        if (!confirm("이 날짜에 보관된 GPX 기록을 삭제할까요?\n일기 글과 사진, 원본 파일은 그대로 남습니다.")) return;
         if (!save()) return;
         try {
             store.removeTrack(track.file());
@@ -314,8 +397,8 @@ final class MainFrame extends JFrame {
                 == JOptionPane.OK_OPTION;
     }
 
-    /** 창에 끌어다 놓은 GPX 파일을 받는다. */
-    private final class GpxDropHandler extends TransferHandler {
+    /** 창에 끌어다 놓은 GPX와 사진 파일을 받는다. */
+    private final class FileDropHandler extends TransferHandler {
         @Override
         public boolean canImport(TransferSupport support) {
             return support.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
@@ -325,7 +408,11 @@ final class MainFrame extends JFrame {
         @SuppressWarnings("unchecked")
         public boolean importData(TransferSupport support) {
             try {
-                importFiles((List<File>) support.getTransferable().getTransferData(DataFlavor.javaFileListFlavor));
+                List<File> files = (List<File>) support.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
+                List<File> photos = files.stream().filter(f -> Photos.isPhoto(f.toPath())).toList();
+                List<File> tracks = files.stream().filter(f -> !photos.contains(f)).toList();
+                if (!photos.isEmpty()) importPhotos(photos);
+                if (!tracks.isEmpty()) importFiles(tracks);
                 return true;
             } catch (Exception e) {
                 diary.setStatus("파일을 받지 못했습니다: " + e.getMessage());
