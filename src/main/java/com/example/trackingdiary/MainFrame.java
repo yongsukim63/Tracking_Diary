@@ -57,6 +57,7 @@ final class MainFrame extends JFrame {
 
     MainFrame(DiaryStore store) {
         super("트래킹 다이어리");
+        setIconImages(AppIcon.images());
         this.store = store;
         map = new MapPanel(store.root(), this::showCalendar, this::openPhotos);
         autosave.setRepeats(false);
