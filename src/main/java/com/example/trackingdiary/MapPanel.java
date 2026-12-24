@@ -15,9 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.stream.Stream;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
@@ -32,7 +30,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
-import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -45,9 +42,7 @@ final class MapPanel extends JPanel {
     private final Path settingsFile;
     private final JButton mapButton;
     private final JPanel credits = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-    private final WebMap webMap;
     private MapSettings settings;
-    private List<TrackPath> tracks = List.of();
     private final JLabel title = new JLabel();
     /** {@link #themesOf} 지도 가까이에서 찾은 테마. */
     private List<ThemeFile> themes = List.of();
@@ -57,7 +52,6 @@ final class MapPanel extends JPanel {
     MapPanel(Path folder, Runnable onBack) {
         super(new BorderLayout());
         settingsFile = folder.resolve("map.properties");
-        webMap = new WebMap(folder.resolve("api-keys.properties"));
         settings = MapSettings.load(settingsFile);
         map = new MapView(new TileSource(folder.resolve("map-cache")), settings, this::highlight);
         mapButton = button("", "볼 지도 고르기", () -> {});
@@ -104,7 +98,6 @@ final class MapPanel extends JPanel {
 
     void open(String heading, List<TrackPath> tracks) {
         title.setText(heading);
-        this.tracks = tracks;
         map.setTracks(tracks);
         profile.setTracks(tracks);
         map.requestFocusInWindow();
@@ -161,11 +154,6 @@ final class MapPanel extends JPanel {
                 () -> change(settings.withOverlays(!settings.contours(), settings.hillshade())));
         addItem(menu, hillshade,
                 () -> change(settings.withOverlays(settings.contours(), !settings.hillshade())));
-        menu.addSeparator();
-        for (WebMap.Provider provider : WebMap.Provider.values()) {
-            addItem(menu, new JMenuItem(provider.label + " — 브라우저에서 열기 (API 키 필요)"), () -> openInBrowser(provider));
-        }
-        addItem(menu, new JMenuItem("네이버·카카오 API 키 설정…"), this::editKeys);
         menu.show(anchor, anchor.getWidth() - menu.getPreferredSize().width, anchor.getHeight() + 2);
     }
 
@@ -282,45 +270,6 @@ final class MapPanel extends JPanel {
         item.setFont(Theme.font(Font.PLAIN, 13));
         item.addActionListener(e -> action.run());
         menu.add(item);
-    }
-
-    private void openInBrowser(WebMap.Provider provider) {
-        if (webMap.key(provider).isEmpty()) {
-            editKeys();
-            if (webMap.key(provider).isEmpty()) return;
-        }
-        try {
-            Desktop.getDesktop().browse(webMap.prepare(provider, title.getText(), tracks));
-        } catch (IOException | UnsupportedOperationException e) {
-            showError(provider.label + "를 열지 못했습니다.\n" + e.getMessage());
-        }
-    }
-
-    private void editKeys() {
-        JTextField naver = new JTextField(webMap.key(WebMap.Provider.NAVER), 36);
-        JTextField kakao = new JTextField(webMap.key(WebMap.Provider.KAKAO), 36);
-        Object[] form = {
-            "네이버 지도 Client ID (console.ncloud.com > Maps > Application 등록)",
-            "Dynamic Map을 선택하고 Web 서비스 URL에 http://localhost 를 등록하세요.",
-            naver,
-            " ",
-            "카카오맵 JavaScript 키 (developers.kakao.com > 앱 > 플랫폼 키)",
-            "카카오맵 사용 설정을 켜고 JavaScript SDK 도메인에 " + WebMap.ORIGIN + " 을 등록하세요.",
-            kakao};
-        while (JOptionPane.showConfirmDialog(this, form, "네이버·카카오 API 키", JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
-            String naverKey = naver.getText().strip(), kakaoKey = kakao.getText().strip();
-            if (Stream.of(naverKey, kakaoKey).anyMatch(k -> !k.isEmpty() && !WebMap.isValidKey(k))) {
-                showError("키에는 영문자, 숫자, -, _ 만 쓸 수 있습니다. 복사한 값을 확인해 주세요.");
-                continue;
-            }
-            try {
-                webMap.saveKeys(Map.of(WebMap.Provider.NAVER, naverKey, WebMap.Provider.KAKAO, kakaoKey));
-            } catch (IOException e) {
-                showError("키를 저장하지 못했습니다. 이번 실행 동안에만 사용합니다.\n" + e.getMessage());
-            }
-            return;
-        }
     }
 
     private void showError(String message) {

@@ -42,16 +42,6 @@ java -jar target/tracking-diary-0.1.0-SNAPSHOT.jar
 - 지도와 같은 폴더(하위 폴더 포함)의 렌더 테마(`.xml`)를 찾아, 지도의 길과 지형을 가장 잘 그리는 테마를 자동으로 고릅니다. 없으면 전에 쓰던 테마나 내장 테마를 씁니다.
 - 테마와 테마 스타일(등산, 계절 등)은 같은 메뉴에서 바꿀 수 있습니다. 테마가 쓰는 그림 폴더(`symbols` 등)는 테마 파일 옆에 있어야 합니다. zip으로 묶인 테마는 먼저 풀어 주세요.
 
-### 네이버 지도, 카카오맵
-
-두 지도는 직접 발급받은 키와 웹용 공식 SDK로만 쓸 수 있어, 메뉴에서 고르면 브라우저에 지도와 궤적이 열립니다.
-처음 한 번 **네이버·카카오 API 키 설정**에 키를 넣어 주세요.
-
-- 네이버: [네이버 클라우드](https://console.ncloud.com)의 Maps에서 Application을 등록합니다. Dynamic Map을 선택하고 Web 서비스 URL에 `http://localhost`를 넣은 뒤 Client ID를 복사합니다.
-- 카카오: [카카오 개발자](https://developers.kakao.com)에서 앱을 만들고 카카오맵 사용 설정을 켭니다. JavaScript 키의 JavaScript SDK 도메인에 `http://localhost:8765`를 넣은 뒤 JavaScript 키를 복사합니다.
-
-키는 저장 폴더의 `api-keys.properties`에 저장됩니다. 이용 한도와 요금은 각 회사 정책을 따릅니다.
-
 ### 개인정보
 
 GPX 파일은 전송하지 않지만, 보고 있는 지역의 타일 번호는 지도 서버에 요청됩니다.

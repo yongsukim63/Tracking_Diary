@@ -266,15 +266,4 @@ class TrackingDiaryTest {
         assertEquals(MapSettings.DEFAULT, MapSettings.load(file));
         assertThrows(IOException.class, () -> OfflineMap.tags(Files.writeString(temp.resolve("bad.map"), "hello")));
     }
-
-    @Test
-    void webMapPageEscapesNames() throws IOException {
-        TrackPath path = new TrackPath(List.of(List.of(new double[] {37, 127})),
-                List.of(new TrackPath.Place("</script>\"__TITLE__", 37, 127)));
-        String page = WebMap.page(WebMap.Provider.KAKAO, "abc123", "<b>산행</b>", List.of(path));
-        assertTrue(page.contains("<title>&lt;b>산행&lt;/b></title>"));
-        assertTrue(page.contains("[{\"segments\":[[[37.0,127.0]]],\"waypoints\":[[\"\\u003c/script>\\u0022__TITLE__\",37.0,127.0]]}]"));
-        assertTrue(page.contains("provider = \"kakao\", key = \"abc123\""));
-        assertThrows(IOException.class, () -> WebMap.page(WebMap.Provider.NAVER, "\";alert(1)", "", List.of(path)));
-    }
 }
