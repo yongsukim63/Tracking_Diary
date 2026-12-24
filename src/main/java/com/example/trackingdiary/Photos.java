@@ -6,17 +6,22 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
-import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
@@ -131,37 +136,104 @@ final class Photos {
         return out;
     }
 
-    /** JPEG에 적힌 EXIF 방향 값(1~8). 없거나 읽지 못하면 1. */
-    static int orientation(Path file) {
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
-            if (in.readUnsignedShort() != 0xFFD8) return 1;
-            while (true) {
-                int marker = in.readUnsignedShort();
-                if (marker >> 8 != 0xFF || marker == 0xFFDA) return 1; // 그림 자료가 시작되면 EXIF는 없다.
-                int length = in.readUnsignedShort() - 2;
-                if (length < 0) return 1;
-                byte[] data = in.readNBytes(length);
-                if (data.length < length) throw new EOFException();
-                if (marker == 0xFFE1 && length > 14 && data[0] == 'E' && data[1] == 'x' && data[2] == 'i' && data[3] == 'f') {
-                    return exifOrientation(ByteBuffer.wrap(data, 6, length - 6).slice());
-                }
-            }
-        } catch (IOException | RuntimeException e) {
-            return 1; // 방향을 몰라도 사진은 보여 준다.
+    /**
+     * 사진에 적힌 촬영 정보. 모르는 값은 null이다.
+     *
+     * @param taken  촬영한 곳의 시각
+     * @param offset UTC와의 시차. 적지 않는 카메라가 많다.
+     */
+    record Info(int orientation, LocalDateTime taken, ZoneOffset offset, Double lat, Double lon) {
+        static final Info NONE = new Info(1, null, null, null, null);
+
+        boolean hasPlace() {
+            return lat != null && lon != null;
         }
     }
 
-    private static int exifOrientation(ByteBuffer tiff) {
-        tiff.order(tiff.get(0) == 'I' ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
-        int directory = tiff.getInt(4);
-        int count = tiff.getShort(directory) & 0xFFFF;
-        for (int i = 0; i < count; i++) {
-            int entry = directory + 2 + i * 12;
-            if (tiff.getShort(entry) == 0x0112) {
-                int value = tiff.getShort(entry + 8);
-                return value >= 1 && value <= 8 ? value : 1;
+    static int orientation(Path file) {
+        return info(file).orientation;
+    }
+
+    /** JPEG에 적힌 EXIF 정보를 읽는다. 없거나 읽지 못하면 {@link Info#NONE}. */
+    static Info info(Path file) {
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
+            if (in.readUnsignedShort() != 0xFFD8) return Info.NONE;
+            while (true) {
+                int marker = in.readUnsignedShort();
+                if (marker >> 8 != 0xFF || marker == 0xFFDA) return Info.NONE; // 그림 자료가 시작되면 EXIF는 없다.
+                int length = in.readUnsignedShort() - 2;
+                if (length < 0) return Info.NONE;
+                byte[] data = in.readNBytes(length);
+                if (data.length < length) return Info.NONE;
+                if (marker == 0xFFE1 && length > 14 && data[0] == 'E' && data[1] == 'x' && data[2] == 'i' && data[3] == 'f') {
+                    return new Exif(ByteBuffer.wrap(data, 6, length - 6).slice()).info();
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            return Info.NONE; // 정보를 몰라도 사진은 보여 준다.
+        }
+    }
+
+    /** EXIF 안의 항목 목록을 읽는다. 한 항목이 깨져도 나머지는 살린다. */
+    private static final class Exif {
+        private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss");
+        private final ByteBuffer tiff;
+
+        Exif(ByteBuffer tiff) {
+            this.tiff = tiff.order(tiff.get(0) == 'I' ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
+        }
+
+        Info info() {
+            int main = tiff.getInt(4);
+            Integer turn = value(() -> (int) tiff.getShort(entry(main, 0x0112) + 8));
+            Integer detail = value(() -> tiff.getInt(entry(main, 0x8769) + 8));
+            Integer gps = value(() -> tiff.getInt(entry(main, 0x8825) + 8));
+            LocalDateTime taken = detail == null ? null
+                    : value(() -> LocalDateTime.parse(text(entry(detail, 0x9003)), TIME));
+            ZoneOffset offset = detail == null ? null : value(() -> ZoneOffset.of(text(entry(detail, 0x9011))));
+            Double lat = gps == null ? null : value(() -> degrees(gps, 1, 'S', 90));
+            Double lon = gps == null ? null : value(() -> degrees(gps, 3, 'W', 180));
+            // 위성을 잡지 못한 기기는 0, 0을 적기도 한다.
+            if (lat == null || lon == null || lat == 0 && lon == 0) lat = lon = null;
+            return new Info(turn != null && turn >= 1 && turn <= 8 ? turn : 1, taken, offset, lat, lon);
+        }
+
+        private static <T> T value(Supplier<T> read) {
+            try {
+                return read.get();
+            } catch (RuntimeException e) {
+                return null;
             }
         }
-        return 1;
+
+        private int entry(int directory, int tag) {
+            int count = tiff.getShort(directory) & 0xFFFF;
+            for (int i = 0; i < count; i++) {
+                int entry = directory + 2 + i * 12;
+                if ((tiff.getShort(entry) & 0xFFFF) == tag) return entry;
+            }
+            throw new NoSuchElementException();
+        }
+
+        private String text(int entry) {
+            int length = tiff.getInt(entry + 4);
+            byte[] bytes = new byte[Math.min(length, 64)];
+            int at = length <= 4 ? entry + 8 : tiff.getInt(entry + 8);
+            for (int i = 0; i < bytes.length; i++) bytes[i] = tiff.get(at + i);
+            return new String(bytes, StandardCharsets.US_ASCII).replace("\0", "").strip();
+        }
+
+        /** 도, 분, 초로 적힌 좌표. tag에는 방위, 그다음 항목에는 값이 있다. */
+        private double degrees(int gps, int tag, char negative, int limit) {
+            int at = tiff.getInt(entry(gps, tag + 1) + 8);
+            double result = 0;
+            for (int i = 0, unit = 1; i < 3; i++, unit *= 60) {
+                double top = tiff.getInt(at + i * 8) & 0xFFFFFFFFL, bottom = tiff.getInt(at + i * 8 + 4) & 0xFFFFFFFFL;
+                if (bottom == 0 && (i == 0 || top != 0)) throw new ArithmeticException();
+                if (bottom != 0) result += top / bottom / unit;
+            }
+            if (result > limit) throw new ArithmeticException();
+            return text(entry(gps, tag)).charAt(0) == negative ? -result : result;
+        }
     }
 }

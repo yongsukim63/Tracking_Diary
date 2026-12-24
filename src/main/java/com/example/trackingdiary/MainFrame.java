@@ -58,7 +58,7 @@ final class MainFrame extends JFrame {
     MainFrame(DiaryStore store) {
         super("트래킹 다이어리");
         this.store = store;
-        map = new MapPanel(store.root(), this::showCalendar);
+        map = new MapPanel(store.root(), this::showCalendar, this::openPhotos);
         autosave.setRepeats(false);
 
         monthLabel.setFont(Theme.font(Font.BOLD, 24));
@@ -326,13 +326,18 @@ final class MainFrame extends JFrame {
 
     private void openPhoto(int index) {
         List<Path> photos = records.getOrDefault(selected, DayRecord.EMPTY).photos();
-        if (index < photos.size()) new PhotoViewer(this, photos, index, this::removePhoto).setVisible(true);
+        if (index < photos.size()) openPhotos(photos, index);
+    }
+
+    private void openPhotos(List<Path> photos, int index) {
+        new PhotoViewer(this, photos, index, this::removePhoto).setVisible(true);
     }
 
     private boolean removePhoto(Path photo) {
         if (!confirm("이 날짜에 보관된 사진을 삭제할까요?\n가져온 원본 파일은 그대로 남습니다.") || !save()) return false;
         try {
             store.removePhoto(photo);
+            map.removePhoto(photo);
         } catch (IOException e) {
             JOptionPane.showMessageDialog(this, "삭제하지 못했습니다: " + e.getMessage(), getTitle(),
                     JOptionPane.WARNING_MESSAGE);
@@ -351,16 +356,20 @@ final class MainFrame extends JFrame {
         openMap(records.getOrDefault(selected, DayRecord.EMPTY).tracks());
     }
 
-    /** 창 전체에 지도를 띄우고 궤적을 그린다. */
+    /** 창 전체에 지도를 띄우고 궤적과 그날 사진을 그린다. */
     private void openMap(List<DiaryStore.Track> tracks) {
         List<DiaryStore.Track> readable = tracks.stream().filter(t -> t.summary() != null).toList();
-        if (readable.isEmpty()) return;
+        List<Path> photos = records.getOrDefault(selected, DayRecord.EMPTY).photos();
+        if (readable.isEmpty() && photos.isEmpty()) return;
         LocalDate date = selected;
         new SwingWorker<List<TrackPath>, Void>() {
+            private List<PhotoPin> pins = List.of();
+
             @Override
             protected List<TrackPath> doInBackground() throws IOException {
                 List<TrackPath> paths = new ArrayList<>();
                 for (DiaryStore.Track t : readable) paths.add(GpxAnalyzer.readPath(t.file()));
+                pins = PhotoPin.place(photos, paths);
                 return paths;
             }
 
@@ -369,11 +378,24 @@ final class MainFrame extends JFrame {
                 if (!date.equals(selected)) return; // 여는 사이 다른 날짜를 골랐다.
                 try {
                     List<TrackPath> paths = get();
-                    TrackSummary first = readable.get(0).summary();
-                    double distance = readable.stream().mapToDouble(t -> t.summary().distanceM()).sum();
-                    String name = first.name() + (readable.size() > 1 ? " 외 " + (readable.size() - 1) + "개" : "");
+                    if (paths.isEmpty() && pins.isEmpty()) {
+                        diary.setStatus("사진에 위치 정보가 없어 지도에 올릴 수 없습니다.");
+                        return;
+                    }
+                    String heading = date.toString();
+                    if (!paths.isEmpty()) {
+                        double distance = readable.stream().mapToDouble(t -> t.summary().distanceM()).sum();
+                        heading += "   " + readable.get(0).summary().name()
+                                + (readable.size() > 1 ? " 외 " + (readable.size() - 1) + "개" : "")
+                                + "   " + DiaryWriter.distance(distance);
+                    }
+                    if (!photos.isEmpty()) {
+                        heading += "   사진 " + pins.size() + "장";
+                        int missing = photos.size() - pins.size();
+                        if (missing > 0) heading += " (위치를 모르는 " + missing + "장 제외)";
+                    }
                     cards.show(root, "map");
-                    map.open(date + "   " + name + "   " + DiaryWriter.distance(distance), paths);
+                    map.open(heading, paths, pins);
                 } catch (InterruptedException | ExecutionException e) {
                     diary.setStatus("경로를 열지 못했습니다: " + e.getMessage());
                 }

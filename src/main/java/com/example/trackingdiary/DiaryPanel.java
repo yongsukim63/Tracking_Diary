@@ -89,7 +89,7 @@ final class DiaryPanel extends JPanel {
         top.add(Box.createVerticalStrut(12));
         top.add(routeView);
         top.add(trackList);
-        photos = new PhotoStrip(onAddPhotos, onOpenPhoto);
+        photos = new PhotoStrip(onAddPhotos, () -> onOpenMap.accept(tracks), onOpenPhoto);
         photos.setAlignmentX(Component.LEFT_ALIGNMENT);
         top.add(photos);
         add(top, BorderLayout.NORTH);

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -155,6 +157,71 @@ class TrackingDiaryTest {
             assertTrue(red(image, x, y), "방향 " + o);
             assertFalse(red(image, 1 - x, 1 - y), "방향 " + o);
         }
+    }
+
+    /** 촬영 시각과 GPS가 적힌 JPEG. gps가 null이면 GPS 없이 만든다. */
+    static Path taggedPhoto(Path file, BufferedImage image, String taken, String offset, double[] gps) throws IOException {
+        ByteBuffer t = ByteBuffer.allocate(400).order(ByteOrder.LITTLE_ENDIAN);
+        t.put(new byte[] {'I', 'I', 42, 0}).putInt(8);
+        t.putShort((short) (gps == null ? 1 : 2)); // 기본 목록: 8
+        t.putShort((short) 0x8769).putShort((short) 4).putInt(1).putInt(50);
+        if (gps != null) t.putShort((short) 0x8825).putShort((short) 4).putInt(1).putInt(120);
+        t.position(50); // 촬영 정보
+        t.putShort((short) (offset == null ? 1 : 2));
+        t.putShort((short) 0x9003).putShort((short) 2).putInt(20).putInt(80);
+        if (offset != null) t.putShort((short) 0x9011).putShort((short) 2).putInt(7).putInt(102);
+        t.position(80);
+        t.put(taken.getBytes()).position(102);
+        if (offset != null) t.put(offset.getBytes());
+        if (gps != null) {
+            t.position(120);
+            t.putShort((short) 4);
+            for (int i = 0; i < 2; i++) {
+                String side = i == 0 ? gps[0] < 0 ? "S" : "N" : gps[1] < 0 ? "W" : "E";
+                t.putShort((short) (1 + i * 2)).putShort((short) 2).putInt(2).put((byte) side.charAt(0)).put(new byte[3]);
+                t.putShort((short) (2 + i * 2)).putShort((short) 5).putInt(3).putInt(200 + i * 24);
+            }
+            t.position(200);
+            for (double v : gps) {
+                double d = Math.abs(v);
+                t.putInt((int) d).putInt(1).putInt((int) (d * 60 % 60)).putInt(1);
+                t.putInt((int) Math.round(d * 3600 % 60 * 1000)).putInt(1000);
+            }
+        }
+        ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+        ImageIO.write(image, "jpg", jpeg);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(jpeg.toByteArray(), 0, 2);
+        out.write(new byte[] {(byte) 0xFF, (byte) 0xE1, (byte) (408 >> 8), (byte) 408, 'E', 'x', 'i', 'f', 0, 0});
+        out.write(t.array());
+        out.write(jpeg.toByteArray(), 2, jpeg.size() - 2);
+        return Files.write(file, out.toByteArray());
+    }
+
+    @Test
+    void placesPhotosByGpsOrTime() throws IOException {
+        BufferedImage image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+        Path gps = taggedPhoto(temp.resolve("gps.jpg"), image, "2026:05:03 08:40:00", null, new double[] {-37.51234, -127.25});
+        Path local = taggedPhoto(temp.resolve("local.jpg"), image, "2026:05:03 08:16:00", null, null);
+        Path utc = taggedPhoto(temp.resolve("utc.jpg"), image, "2026:05:02 23:29:00", "+00:00", null);
+        Path early = taggedPhoto(temp.resolve("early.jpg"), image, "2026:05:03 07:55:00", null, null);
+        Path other = taggedPhoto(temp.resolve("other.jpg"), image, "2026:05:03 12:00:00", null, null);
+        Path zero = taggedPhoto(temp.resolve("zero.jpg"), image, "2026:05:04 12:00:00", null, new double[] {0, 0});
+        Path none = photo("none.jpg", 8, 8, 1);
+
+        Photos.Info info = Photos.info(gps);
+        assertEquals(-37.51234, info.lat(), 1e-6);
+        assertEquals(-127.25, info.lon(), 1e-6);
+        assertFalse(Photos.info(zero).hasPlace());
+        assertEquals(Photos.Info.NONE, Photos.info(none));
+
+        TrackPath track = GpxAnalyzer.readPath(gpx("<trk><trkseg>" + pt(37.00, "1", "2026-05-02T23:00:00Z")
+                + pt(37.01, "1", "2026-05-02T23:15:00Z") + pt(37.02, "1", "2026-05-02T23:30:00Z") + "</trkseg></trk>"));
+        List<PhotoPin> pins = PhotoPin.place(List.of(gps, local, utc, early, other, zero, none), List.of(track));
+        assertEquals(List.of(utc, early, local, gps), pins.stream().map(PhotoPin::file).toList());
+        assertEquals(List.of(37.02, 37.0, 37.01), pins.stream().limit(3).map(PhotoPin::lat).toList());
+        assertEquals(List.of(true, true, true, false), pins.stream().map(PhotoPin::byTime).toList());
+        assertEquals(1, PhotoPin.place(List.of(gps, local), List.of()).size());
     }
 
     @Test

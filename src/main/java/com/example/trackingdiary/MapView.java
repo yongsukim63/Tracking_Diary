@@ -24,6 +24,7 @@ import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -36,12 +37,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import javax.swing.Timer;
 
-/** 벡터 지도를 바탕에 깔고 그 위에 GPX 궤적을 그린다. 끌어서 옮기고 휠로 확대/축소한다. */
+/** 벡터 지도를 바탕에 깔고 그 위에 GPX 궤적과 사진을 그린다. 끌어서 옮기고 휠로 확대/축소한다. */
 final class MapView extends JComponent {
     private record LabelKey(MapSource source, TileKey tile) {}
 
@@ -55,6 +58,7 @@ final class MapView extends JComponent {
     static final Color WAYPOINT = new Color(0xE07B00);
     private static final Color KILOMETER = new Color(0x4A5550);
     private static final int HOVER_RANGE = 14;
+    private static final int PHOTO = 58;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final TileSource source;
@@ -89,12 +93,19 @@ final class MapView extends JComponent {
     private boolean fitPending;
     private Profile.Sample highlighted;
 
-    /** @param onHover 마우스가 가리키는 경로 위의 점. 경로에서 벗어나면 null */
-    MapView(TileSource source, MapSettings settings, Consumer<Profile.Sample> onHover) {
+    private List<PhotoPin> photos = List.of();
+    private final Map<Path, BufferedImage> photoImages = new HashMap<>();
+    private List<PhotoGroup> photoGroups = List.of();
+
+    /** @param onHover 마우스가 가리키는 경로 위의 점. 경로에서 벗어나면 null
+     *  @param onOpenPhoto 지도의 사진을 클릭하면 사진 목록과 그중 볼 순서를 넘긴다. */
+    MapView(TileSource source, MapSettings settings, Consumer<Profile.Sample> onHover,
+            BiConsumer<List<Path>, Integer> onOpenPhoto) {
         this.source = source;
         this.settings = settings;
         setOpaque(true);
         setFocusable(true);
+        setToolTipText(""); // 툴팁 사용. 내용은 getToolTipText에서 정한다.
         setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
         retry.setRepeats(false);
         MouseAdapter mouse = new MouseAdapter() {
@@ -117,6 +128,7 @@ final class MapView extends JComponent {
             public void mouseMoved(MouseEvent e) {
                 Profile.Sample sample = sampleAt(e.getPoint());
                 if (sample != highlighted) onHover.accept(sample);
+                setCursor(Cursor.getPredefinedCursor(photoAt(e.getPoint()) == null ? Cursor.MOVE_CURSOR : Cursor.HAND_CURSOR));
             }
 
             @Override
@@ -126,7 +138,10 @@ final class MapView extends JComponent {
 
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) zoomBy(1, e.getPoint());
+                PhotoGroup group = SwingUtilities.isLeftMouseButton(e) ? photoAt(e.getPoint()) : null;
+                if (group != null) {
+                    onOpenPhoto.accept(photos.stream().map(PhotoPin::file).toList(), photos.indexOf(group.pins.get(0)));
+                } else if (e.getClickCount() == 2) zoomBy(1, e.getPoint());
             }
 
             @Override
@@ -167,21 +182,55 @@ final class MapView extends JComponent {
         fit();
     }
 
+    /** 지도에 올릴 사진. 그림은 뒤에서 읽어 준비되는 대로 그린다. */
+    void setPhotos(List<PhotoPin> pins) {
+        photos = List.copyOf(pins);
+        photoImages.clear();
+        photoGroups = List.of();
+        repaint();
+        new SwingWorker<Void, Map.Entry<Path, BufferedImage>>() {
+            @Override
+            protected Void doInBackground() {
+                for (PhotoPin pin : pins) {
+                    try {
+                        publish(Map.entry(pin.file(), Photos.thumbnail(pin.file())));
+                    } catch (IOException e) {
+                        // 열 수 없는 사진은 빈 액자로 남는다.
+                    }
+                }
+                return null;
+            }
+
+            @Override
+            protected void process(List<Map.Entry<Path, BufferedImage>> loaded) {
+                for (var e : loaded) {
+                    if (photos.stream().anyMatch(p -> p.file().equals(e.getKey()))) photoImages.put(e.getKey(), e.getValue());
+                }
+                repaint();
+            }
+        }.execute();
+    }
+
+    void removePhoto(Path file) {
+        photos = photos.stream().filter(p -> !p.file().equals(file)).toList();
+        photoImages.remove(file);
+        repaint();
+    }
+
     /** 모든 궤적이 보이도록 위치와 배율을 맞춘다. */
     void fit() {
         fitPending = getWidth() == 0 || getHeight() == 0;
-        if (fitPending || tracks.isEmpty()) return;
+        if (fitPending || tracks.isEmpty() && photos.isEmpty()) return;
+        List<double[]> points = new ArrayList<>();
+        for (TrackPath t : tracks) t.segments().forEach(points::addAll);
+        if (points.isEmpty()) for (PhotoPin p : photos) points.add(new double[] {p.lat(), p.lon()});
         double minX = 1, minY = 1, maxX = 0, maxY = 0;
-        for (TrackPath t : tracks) {
-            for (List<double[]> segment : t.segments()) {
-                for (double[] p : segment) {
-                    double x = TileKey.worldX(p[1]), y = TileKey.worldY(p[0]);
-                    minX = Math.min(minX, x);
-                    maxX = Math.max(maxX, x);
-                    minY = Math.min(minY, y);
-                    maxY = Math.max(maxY, y);
-                }
-            }
+        for (double[] p : points) {
+            double x = TileKey.worldX(p[1]), y = TileKey.worldY(p[0]);
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
         }
         centerX = (minX + maxX) / 2;
         centerY = (minY + maxY) / 2;
@@ -236,8 +285,11 @@ final class MapView extends JComponent {
         paintTiles(g, left, top);
         paintTracks(g, left, top);
         List<Rectangle> occupied = new ArrayList<>();
+        photoGroups = groupPhotos(left, top);
+        for (PhotoGroup group : photoGroups) occupied.add(group.box); // 지명이 사진에 가리지 않게 자리를 비운다.
         paintMarkers(g, left, top, occupied);
         paintLabels(g, left, top, occupied);
+        for (int i = photoGroups.size() - 1; i >= 0; i--) paintPhoto(g, photoGroups.get(i));
         paintHighlight(g, left, top);
         OfflineMap open = settings.base() == MapSource.MAPSFORGE ? offline : null;
         if (!failed.isEmpty() && settings.base() == MapSource.MAPSFORGE) {
@@ -505,6 +557,76 @@ final class MapView extends JComponent {
             occupied.add(spot);
             return;
         }
+    }
+
+    /** 화면에서 겹치는 사진 묶음. 맨 앞 사진을 대표로 그린다. */
+    private record PhotoGroup(Point2D at, Rectangle box, List<PhotoPin> pins) {}
+
+    private List<PhotoGroup> groupPhotos(long left, long top) {
+        List<PhotoGroup> groups = new ArrayList<>();
+        Rectangle view = new Rectangle(0, 0, getWidth(), getHeight());
+        for (PhotoPin pin : photos) {
+            Point2D at = screen(pin.lat(), pin.lon(), left, top);
+            Rectangle box = new Rectangle((int) at.getX() - PHOTO / 2, (int) at.getY() - PHOTO - 9, PHOTO, PHOTO);
+            if (!view.intersects(box) && !view.contains(at)) continue;
+            PhotoGroup near = groups.stream().filter(g -> g.box.intersects(box)).findFirst().orElse(null);
+            if (near != null) near.pins.add(pin);
+            else groups.add(new PhotoGroup(at, box, new ArrayList<>(List.of(pin))));
+        }
+        return groups;
+    }
+
+    /** 찍은 자리를 가리키는 액자에 사진과 촬영 시각을 그린다. */
+    private void paintPhoto(Graphics2D g, PhotoGroup group) {
+        Rectangle box = group.box;
+        PhotoPin pin = group.pins.get(0);
+        Path2D frame = new Path2D.Double();
+        frame.append(box, false);
+        frame.moveTo(box.getCenterX() - 7, box.getMaxY());
+        frame.lineTo(group.at.getX(), group.at.getY());
+        frame.lineTo(box.getCenterX() + 7, box.getMaxY());
+        frame.closePath();
+        g.setStroke(new BasicStroke(1.5f));
+        g.setColor(KILOMETER);
+        g.draw(frame);
+        g.setColor(Color.WHITE);
+        g.fill(frame);
+        Rectangle inner = new Rectangle(box.x + 3, box.y + 3, box.width - 6, box.height - 6);
+        BufferedImage image = photoImages.get(pin.file());
+        g.setColor(Theme.LINE);
+        g.fill(inner);
+        if (image != null) PhotoStrip.paintCover(g, image, inner);
+        if (pin.taken() != null) {
+            String time = TIME.format(pin.taken());
+            g.setFont(Theme.font(Font.BOLD, 11));
+            g.setColor(new Color(0, 0, 0, 150));
+            g.fillRect(inner.x, inner.y + inner.height - 15, inner.width, 15);
+            g.setColor(Color.WHITE);
+            g.drawString(time, (int) box.getCenterX() - g.getFontMetrics().stringWidth(time) / 2, inner.y + inner.height - 3);
+        }
+        if (group.pins.size() > 1) {
+            String count = String.valueOf(group.pins.size());
+            g.setFont(Theme.font(Font.BOLD, 12));
+            int w = Math.max(20, g.getFontMetrics().stringWidth(count) + 10);
+            int x = box.x + box.width - w + 7, y = box.y - 7;
+            g.setColor(Theme.ACCENT);
+            g.fillRoundRect(x, y, w, 20, 20, 20);
+            g.setColor(Color.WHITE);
+            g.drawRoundRect(x, y, w, 20, 20, 20);
+            g.drawString(count, x + (w - g.getFontMetrics().stringWidth(count)) / 2 + 1, y + 15);
+        }
+    }
+
+    private PhotoGroup photoAt(Point mouse) {
+        return photoGroups.stream().filter(g -> g.box.contains(mouse)).findFirst().orElse(null);
+    }
+
+    @Override
+    public String getToolTipText(MouseEvent e) {
+        PhotoGroup group = photoAt(e.getPoint());
+        if (group == null) return null;
+        String text = group.pins.size() > 1 ? "사진 " + group.pins.size() + "장 · 클릭하면 크게 봅니다" : "클릭하면 크게 봅니다";
+        return group.pins.get(0).byTime() ? text + " · 촬영 시각으로 찾은 위치" : text;
     }
 
     void highlight(Profile.Sample sample) {

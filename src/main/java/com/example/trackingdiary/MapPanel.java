@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiConsumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
@@ -49,11 +50,11 @@ final class MapPanel extends JPanel {
     private Path themesOf;
 
     /** @param folder 지도 설정과 받은 타일을 둘 폴더 */
-    MapPanel(Path folder, Runnable onBack) {
+    MapPanel(Path folder, Runnable onBack, BiConsumer<List<Path>, Integer> onOpenPhoto) {
         super(new BorderLayout());
         settingsFile = folder.resolve("map.properties");
         settings = MapSettings.load(settingsFile);
-        map = new MapView(new TileSource(folder.resolve("map-cache")), settings, this::highlight);
+        map = new MapView(new TileSource(folder.resolve("map-cache")), settings, this::highlight, onOpenPhoto);
         mapButton = button("", "볼 지도 고르기", () -> {});
         mapButton.addActionListener(e -> showMenu(mapButton));
         title.putClientProperty("html.disable", true);
@@ -96,11 +97,18 @@ final class MapPanel extends JPanel {
         bind("typed -", () -> map.zoomBy(-1));
     }
 
-    void open(String heading, List<TrackPath> tracks) {
+    void open(String heading, List<TrackPath> tracks, List<PhotoPin> photos) {
         title.setText(heading);
+        profile.setVisible(!tracks.isEmpty());
+        validate(); // 그래프가 차지할 자리를 정한 다음 지도 배율을 맞춘다.
+        map.setPhotos(photos);
         map.setTracks(tracks);
         profile.setTracks(tracks);
         map.requestFocusInWindow();
+    }
+
+    void removePhoto(Path file) {
+        map.removePhoto(file);
     }
 
     /** 지도와 그래프에 같은 지점을 표시한다. */

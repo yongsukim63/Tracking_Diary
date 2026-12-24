@@ -29,10 +29,11 @@ final class PhotoStrip extends JPanel {
     private final JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
     private final JScrollPane scroll = new JScrollPane(row,
             JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+    private final JButton map = new JButton("지도에서 보기");
     private final IntConsumer onOpen;
     private List<Path> photos = List.of();
 
-    PhotoStrip(Runnable onAdd, IntConsumer onOpen) {
+    PhotoStrip(Runnable onAdd, Runnable onMap, IntConsumer onOpen) {
         super(new BorderLayout(0, 6));
         this.onOpen = onOpen;
         setOpaque(false);
@@ -46,7 +47,14 @@ final class PhotoStrip extends JPanel {
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
         header.add(title, BorderLayout.WEST);
-        header.add(add, BorderLayout.EAST);
+        map.setFont(Theme.font(Font.PLAIN, 12));
+        map.setToolTipText("촬영 위치나 시각을 알 수 있는 사진을 지도에 올립니다");
+        map.addActionListener(e -> onMap.run());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        buttons.setOpaque(false);
+        buttons.add(map);
+        buttons.add(add);
+        header.add(buttons, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
 
         row.setOpaque(false);
@@ -68,6 +76,7 @@ final class PhotoStrip extends JPanel {
         title.setText(photos.isEmpty() ? "사진" : "사진 " + photos.size() + "장");
         row.removeAll();
         for (int i = 0; i < photos.size(); i++) row.add(new Thumbnail(photos.get(i), i));
+        map.setVisible(!photos.isEmpty());
         scroll.setVisible(!photos.isEmpty());
         scroll.getHorizontalScrollBar().setValue(0);
         revalidate();
