@@ -1,0 +1,42 @@
+package com.example.trackingdiary;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+/** 경로를 따라가며 본 고도와 속도. */
+public record Profile(List<Sample> samples, List<Mark> marks) {
+    static final Profile EMPTY = new Profile(List.of(), List.of());
+
+    /**
+     * 경로 위의 한 점.
+     *
+     * @param meters       출발점부터 이동한 거리
+     * @param ele          고도(m). 없으면 NaN
+     * @param kmh          속도. 알 수 없으면 NaN
+     * @param time         기록 시각. 없으면 null
+     * @param segmentStart 기록이 끊겼다가 다시 시작된 점인지
+     */
+    public record Sample(double meters, double lat, double lon, double ele, double kmh, Instant time,
+                         boolean segmentStart) {}
+
+    /** 웨이포인트를 지나간 곳. */
+    public record Mark(String name, Sample at) {}
+
+    double meters() {
+        return samples.isEmpty() ? 0 : samples.get(samples.size() - 1).meters();
+    }
+
+    /** 1km마다(긴 경로는 5km마다) 하나씩 고른 지점. */
+    List<Mark> kilometers() {
+        int step = meters() > 30_000 ? 5 : 1, next = step;
+        List<Mark> result = new ArrayList<>();
+        for (Sample s : samples) {
+            if (s.meters() < next * 1000.0) continue;
+            int km = (int) (s.meters() / 1000) / step * step; // 점 사이가 멀면 몇 지점을 건너뛸 수 있다.
+            result.add(new Mark(km + "km", s));
+            next = km + step;
+        }
+        return result;
+    }
+}

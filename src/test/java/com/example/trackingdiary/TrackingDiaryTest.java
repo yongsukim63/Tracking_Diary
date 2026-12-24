@@ -1,0 +1,265 @@
+package com.example.trackingdiary;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class TrackingDiaryTest {
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+    @TempDir Path temp;
+
+    private Path gpx(String body) throws IOException {
+        return Files.writeString(temp.resolve("sample.gpx"),
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx xmlns=\"http://www.topografix.com/GPX/1/1\">" + body + "</gpx>");
+    }
+
+    private static String pt(double lat, String ele, String time) {
+        return "<trkpt lat=\"" + lat + "\" lon=\"127\"><ele>" + ele + "</ele><time>" + time
+                + "</time><extensions><x><time>bad</time><ele>9999</ele></x></extensions></trkpt>";
+    }
+
+    @Test
+    void analyzesDistanceTimeAndElevation() throws IOException {
+        TrackSummary t = GpxAnalyzer.analyze(gpx("<metadata><name>meta</name></metadata><trk><name>뒷산</name><trkseg>"
+                + pt(37.00, "100", "2026-05-02T23:00:00Z")
+                + pt(37.01, "102", "2026-05-02T23:20:00Z")   // 5m 미만 변화는 무시
+                + pt(37.01, "102", "2026-05-02T23:50:00Z")   // 30분 휴식
+                + pt(37.02, "300", "2026-05-03T00:10:00Z")
+                + "</trkseg></trk>"));
+        assertEquals("뒷산", t.name());
+        assertEquals(2224, t.distanceM(), 2);
+        assertEquals(Duration.ofMinutes(70), t.elapsed());
+        assertEquals(Duration.ofMinutes(40), t.moving());
+        assertEquals(200, t.ascentM(), 0.01);
+        assertEquals(0, t.descentM(), 0.01);
+        assertEquals(300, t.maxEle());
+        assertEquals(Activity.HIKING, t.activity());
+        // UTC로는 5월 2일이지만 한국 시각으로는 5월 3일이다.
+        assertEquals(LocalDate.of(2026, 5, 3), t.start().atZone(SEOUL).toLocalDate());
+    }
+
+    @Test
+    void doesNotCountGapBetweenSegments() throws IOException {
+        TrackSummary t = GpxAnalyzer.analyze(gpx("<trk><trkseg>" + pt(37, "1", "") + pt(37.01, "1", "")
+                + "</trkseg><trkseg>" + pt(38, "1", "") + pt(38.01, "1", "") + "</trkseg></trk>"));
+        assertEquals(2224, t.distanceM(), 2);
+        assertFalse(t.hasTime());
+        assertEquals("sample", t.name());
+    }
+
+    @Test
+    void readsRouteWithoutTimeOrElevation() throws IOException {
+        TrackSummary t = GpxAnalyzer.analyze(gpx("<rte><name>계획</name><rtept lat=\"37\" lon=\"127\"/><rtept lat=\"37.01\" lon=\"127\"/></rte>"));
+        assertEquals("""
+                ▶ 산 행 일 : 2026.11.20.(금)
+                ▶ 산행시간 :\s
+                ▶ 산 행 자(존칭생략) :\s
+                ▶ 산 행 지 : 계획
+                ▶ 거 리 : 약 1.1 km (GPS 오차포함)
+                ▶ 신 발 :\s
+                ▶ 발 자 취 :\s""", DiaryWriter.draft(t, LocalDate.of(2026, 11, 20), SEOUL));
+    }
+
+    private static String wpt(double lat, String name, String time) {
+        return "<wpt lat=\"" + lat + "\" lon=\"127\"><time>" + time + "</time><name>" + name + "</name></wpt>";
+    }
+
+    @Test
+    void writesHikingLogWithWaypointsInPassingOrder() throws IOException {
+        // 종점 -> 고개 -> 종점 왕복. 웨이포인트는 뒤섞여 있고, 먼 곳은 빠져야 한다.
+        TrackSummary t = GpxAnalyzer.analyze(gpx(wpt(37.0, "주차장(29번도로)", "2026-11-20T06:25:10Z")
+                + wpt(37.05, "공덕고개", "") + wpt(37.0, "광성3리종점", "2026-11-20T00:37:50Z") + wpt(38, "먼 곳", "")
+                + "<trk><name>봉수지맥1구간</name><trkseg>"
+                + pt(37.00, "100", "2026-11-20T00:37:50Z")
+                + pt(37.05, "370", "2026-11-20T03:00:00Z")
+                + pt(37.00, "100", "2026-11-20T06:25:10Z") + "</trkseg></trk>"));
+        String draft = DiaryWriter.draft(t, LocalDate.of(2026, 11, 20), SEOUL);
+        assertEquals("""
+                ▶ 산 행 일 : 2026.11.20.(금)
+                ▶ 산행시간 : 09:37~15:25(5시간 48분)
+                ▶ 산 행 자(존칭생략) :\s
+                ▶ 산 행 지 : 봉수지맥1구간(광성3리종점~주차장)
+                ▶ 거 리 : 약 11.1 km (GPS 오차포함)
+                ▶ 신 발 :\s
+                ▶ 발 자 취 : 광성3리종점 ~ 공덕고개 ~ 주차장(29번도로)""", draft);
+        assertEquals("봉수지맥1구간(광성3리종점~주차장)", new DayRecord(draft, List.of()).headline());
+    }
+
+    @Test
+    void rejectsInvalidFiles() throws IOException {
+        assertThrows(IOException.class, () -> GpxAnalyzer.analyze(gpx("")));
+        assertThrows(IOException.class, () -> GpxAnalyzer.analyze(Files.writeString(temp.resolve("a.gpx"), "hello")));
+        assertThrows(IOException.class, () -> GpxAnalyzer.analyze(Files.writeString(temp.resolve("b.gpx"), "<html/>")));
+    }
+
+    @Test
+    void storesTextAndTracksByDate() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        store.writeText(day, "일기");
+        assertEquals("일기", store.readText(day));
+
+        Path file = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
+        TrackSummary t = GpxAnalyzer.analyze(file);
+        assertTrue(store.addTrack(day, file, t));
+        assertFalse(store.addTrack(day, file, t), "같은 파일은 한 번만");
+        gpx("<trk><trkseg>" + pt(38, "1", "") + "</trkseg></trk>");
+        assertTrue(store.addTrack(day, file, t), "이름이 같아도 내용이 다르면 보관");
+        assertEquals(2, store.tracks(day).size());
+
+        for (DiaryStore.Track track : store.tracks(day)) store.removeTrack(track.file());
+        assertEquals("일기", store.readText(day));
+        store.writeText(day, " ");
+        assertFalse(Files.exists(store.root().resolve("2026-05-03")));
+    }
+
+    @Test
+    void readsFullPathForMap() throws IOException {
+        TrackPath path = GpxAnalyzer.readPath(gpx(wpt(37.0, "고개", "") + "<trk><trkseg>" + pt(37, "1", "") + pt(37.01, "1", "")
+                + "</trkseg><trkseg/><trkseg>" + pt(38, "1", "") + "</trkseg></trk>"));
+        assertEquals(2, path.segments().size());
+        assertArrayEquals(new double[] {37.01, 127}, path.segments().get(0).get(1));
+        assertEquals(new TrackPath.Place("고개", 37, 127), path.waypoints().get(0));
+    }
+
+    @Test
+    void readsElevationAndSpeedAlongPath() throws IOException {
+        Profile profile = GpxAnalyzer.readPath(gpx(wpt(37.02, "고개", "") + wpt(38, "먼 곳", "") + "<trk><trkseg>"
+                + pt(37.00, "100", "2026-05-02T23:00:00Z")
+                + pt(37.01, "150", "2026-05-02T23:15:00Z")
+                + pt(37.02, "300", "2026-05-02T23:30:00Z")
+                + pt(37.02, "300", "2026-05-02T23:20:00Z")   // 거꾸로 간 시각
+                + "</trkseg><trkseg>" + pt(37.03, "x", "") + pt(37.04, "1", "") + "</trkseg></trk>")).profile();
+        List<Profile.Sample> s = profile.samples();
+        assertEquals(6, s.size());
+        assertEquals(150, s.get(1).ele());
+        for (int i = 0; i < 3; i++) assertEquals(4.45, s.get(i).kmh(), 0.01);
+        assertTrue(Double.isNaN(s.get(3).kmh()));
+        assertTrue(s.get(4).segmentStart());
+        assertTrue(Double.isNaN(s.get(4).ele()));
+        assertEquals(s.get(3).meters(), s.get(4).meters(), "끊긴 구간은 거리에 넣지 않는다");
+        assertEquals(List.of(new Profile.Mark("고개", s.get(2))), profile.marks());
+        assertEquals(List.of("1km", "2km", "3km"), profile.kilometers().stream().map(Profile.Mark::name).toList());
+    }
+
+    @Test
+    void choosesReadableAxisSteps() {
+        assertEquals(1, ProfilePanel.niceStep(1), 1e-9);
+        assertEquals(50, ProfilePanel.niceStep(21), 1e-9);
+        assertEquals(0.1, ProfilePanel.niceStep(0.06), 1e-9);
+    }
+
+    @Test
+    void convertsCoordinatesToTiles() {
+        assertEquals(13959, (int) (TileKey.worldX(126.72) * (1 << 14)));
+        assertEquals(6398, (int) (TileKey.worldY(36.62) * (1 << 14)));
+        assertEquals(new TileKey(14, 5, 6), new TileKey(16, 23, 24).data(MapSource.OPENFREEMAP));
+    }
+
+    @Test
+    void parsesVectorTile() throws IOException {
+        // 레이어 "a"(extent 100): 태그 ele=-5(sint)인 선 (10,20)->(30,20)
+        byte[] feature = {0x12, 2, 0, 0, 0x18, 2, 0x22, 6, 9, 20, 40, 10, 40, 0};
+        byte[] layer = {0x0a, 1, 'a', 0x12, (byte) feature.length};
+        byte[] rest = {0x1a, 3, 'e', 'l', 'e', 0x22, 2, 0x30, 9, 0x28, 100};
+        int size = layer.length + feature.length + rest.length;
+        byte[] tile = java.nio.ByteBuffer.allocate(size + 2).put((byte) 0x1a).put((byte) size)
+                .put(layer).put(feature).put(rest).array();
+        VectorTile.Feature f = VectorTile.parse(tile).layer("a").get(0);
+        assertEquals(VectorTile.LINE, f.type());
+        assertEquals(-5, f.number("ele", 0));
+        assertEquals(0.1, f.path().getBounds2D().getMinX(), 1e-6);
+        assertEquals(0.3, f.path().getBounds2D().getMaxX(), 1e-6);
+        assertEquals(0.2, f.path().getBounds2D().getMinY(), 1e-6);
+        assertThrows(IOException.class, () -> VectorTile.parse(java.util.Arrays.copyOf(tile, size - 5)));
+    }
+
+    @Test
+    void convertsShortbreadToOpenMapTiles() {
+        var path = new java.awt.geom.Path2D.Float();
+        VectorTile tile = Shortbread.toOpenMapTiles(VectorTile.of(java.util.Map.of(
+                "streets", List.of(new VectorTile.Feature(VectorTile.LINE, java.util.Map.of("kind", "footway"), path),
+                        new VectorTile.Feature(VectorTile.LINE, java.util.Map.of("kind", "taxiway"), path)),
+                "place_labels", List.of(new VectorTile.Feature(VectorTile.POINT,
+                        java.util.Map.of("kind", "state_capital", "population", 5000L, "name_ko", "홍북읍"), path)))));
+        assertEquals(1, tile.layer("transportation").size());
+        assertEquals("path", tile.layer("transportation").get(0).text("class"));
+        assertEquals("town", tile.layer("place").get(0).text("class"));
+        assertEquals("홍북읍", tile.layer("place").get(0).text("name:ko"));
+    }
+
+    @Test
+    void remembersChosenMap() throws IOException {
+        Path file = temp.resolve("home/map.properties");
+        assertEquals(MapSettings.DEFAULT, MapSettings.load(file));
+        MapSettings chosen = new MapSettings(MapSource.VERSATILES, false, true);
+        chosen.save(file);
+        assertEquals(chosen, MapSettings.load(file));
+        MapSettings topo = new MapSettings(MapSource.OPENTOPOMAP, true, true);
+        assertFalse(topo.showsContours() || topo.showsHillshade(), "이미 그려져 있어 겹치지 않는다");
+        Files.writeString(file, "map=CONTOURS");
+        assertEquals(MapSettings.DEFAULT, MapSettings.load(file), "겹치는 지도는 바탕이 될 수 없다");
+    }
+
+    private ThemeFile theme(String name, String body) throws IOException {
+        return ThemeFile.read(Files.writeString(temp.resolve(name), "<rendertheme xmlns=\"http://mapsforge.org/renderTheme\">"
+                + "<stylemenu id=\"m\" defaultvalue=\"hike\" defaultlang=\"en\">"
+                + "<layer id=\"roads\" enabled=\"true\"><cat id=\"road\"/></layer><layer id=\"extra\"><cat id=\"off\"/></layer>"
+                + "<layer id=\"hike\" visible=\"true\"><name lang=\"en\" value=\"Hiking\"/><name lang=\"ko\" value=\"등산\"/>"
+                + "<overlay id=\"roads\"/><overlay id=\"extra\"/></layer></stylemenu>" + body + "</rendertheme>"));
+    }
+
+    @Test
+    void matchesThemeToMapTags() throws IOException {
+        String line = "<line stroke=\"#000000\"/></rule>";
+        ThemeFile good = theme("good.xml", "<rule e=\"way\" k=\"highway\" v=\"path|track\"cat=\"road\">" + line); // 띄어쓰기가 빠진 테마도 있다
+        assertEquals(java.util.Map.of("hike", "등산"), good.styles());
+        assertEquals("hike", good.defaultStyle());
+        assertEquals(java.util.Set.of("path", "track"), good.drawn().get("highway"));
+        // 확대하면 사라지는 길, 다른 태그도 있어야 하는 길, 꺼진 항목의 길은 그리지 않는 것으로 본다.
+        ThemeFile bad = theme("bad.xml", "<rule e=\"way\" k=\"highway\" v=\"path\" zoom-max=\"11\">" + line
+                + "<rule e=\"way\" k=\"area\" v=\"yes\"><rule e=\"way\" k=\"highway\" v=\"path\">" + line + "</rule>"
+                + "<rule e=\"way\" k=\"highway\" v=\"path\" cat=\"off\">" + line
+                + "<rule e=\"way\" k=\"building\" v=\"*\">" + line);
+        assertNull(bad.drawn().get("highway"));
+        var tags = List.of(new org.mapsforge.core.model.Tag("building", "yes"), new org.mapsforge.core.model.Tag("highway", "path"));
+        assertSame(good, ThemeFile.best(List.of(bad, good), tags));
+        assertNull(ThemeFile.best(List.of(good), List.of(new org.mapsforge.core.model.Tag("natural", "sea"))));
+        assertThrows(IOException.class, () -> ThemeFile.read(Files.writeString(temp.resolve("x.xml"), "<project/>")));
+        assertEquals(2, ThemeFile.near(temp.resolve("some.map")).size());
+    }
+
+    @Test
+    void remembersOfflineMap() throws IOException {
+        Path file = temp.resolve("map.properties");
+        MapSettings chosen = MapSettings.DEFAULT.withOffline(
+                new OfflineMap.Choice(Path.of("지도", "한국.osm.map"), Path.of("지도", "숲길.xml"), "봄"));
+        chosen.save(file);
+        assertEquals(chosen, MapSettings.load(file));
+        assertEquals("한국", chosen.label());
+        assertFalse(chosen.showsContours());
+        Files.writeString(file, "map=MAPSFORGE");
+        assertEquals(MapSettings.DEFAULT, MapSettings.load(file));
+        assertThrows(IOException.class, () -> OfflineMap.tags(Files.writeString(temp.resolve("bad.map"), "hello")));
+    }
+
+    @Test
+    void webMapPageEscapesNames() throws IOException {
+        TrackPath path = new TrackPath(List.of(List.of(new double[] {37, 127})),
+                List.of(new TrackPath.Place("</script>\"__TITLE__", 37, 127)));
+        String page = WebMap.page(WebMap.Provider.KAKAO, "abc123", "<b>산행</b>", List.of(path));
+        assertTrue(page.contains("<title>&lt;b>산행&lt;/b></title>"));
+        assertTrue(page.contains("[{\"segments\":[[[37.0,127.0]]],\"waypoints\":[[\"\\u003c/script>\\u0022__TITLE__\",37.0,127.0]]}]"));
+        assertTrue(page.contains("provider = \"kakao\", key = \"abc123\""));
+        assertThrows(IOException.class, () -> WebMap.page(WebMap.Provider.NAVER, "\";alert(1)", "", List.of(path)));
+    }
+}

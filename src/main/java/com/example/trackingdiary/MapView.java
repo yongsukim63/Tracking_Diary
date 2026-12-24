@@ -1,0 +1,634 @@
+package com.example.trackingdiary;
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.Shape;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
+import java.awt.font.TextLayout;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import javax.swing.JComponent;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+
+/** 벡터 지도를 바탕에 깔고 그 위에 GPX 궤적을 그린다. 끌어서 옮기고 휠로 확대/축소한다. */
+final class MapView extends JComponent {
+    private record LabelKey(MapSource source, TileKey tile) {}
+
+    private static final int TILE = 512;
+    private static final int MIN_ZOOM = 5;
+    private static final int MAX_ZOOM = 18;
+    private static final int RETRY_MS = 5000;
+    private static final Color[] TRACK_COLORS = {new Color(0xD62839), new Color(0x2456C6), new Color(0x8A2BB0)};
+    private static final Color START = new Color(0x1B8A4B);
+    private static final Color END = new Color(0x2B2B2B);
+    static final Color WAYPOINT = new Color(0xE07B00);
+    private static final Color KILOMETER = new Color(0x4A5550);
+    private static final int HOVER_RANGE = 14;
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+
+    private final TileSource source;
+    private MapSettings settings;
+    private final ExecutorService workers = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "map-tile");
+        t.setDaemon(true);
+        return t;
+    });
+
+    // 아래 컬렉션은 화면(EDT) 스레드에서만 다룬다. wanted만 작업 스레드가 읽는다.
+    private final LinkedHashMap<TileKey, BufferedImage> images = new LinkedHashMap<>(16, 0.75f, true);
+    private final Map<LabelKey, List<MapStyle.Label>> labels = new HashMap<>();
+    private final Set<TileKey> pending = new HashSet<>();
+    private final Map<TileKey, Long> failed = new HashMap<>();
+    private volatile Set<TileKey> wanted = Set.of();
+    private double imageScale;
+    /** 지도 종류나 해상도가 바뀔 때마다 늘어난다. 이전 설정으로 만든 그림을 가려내는 데 쓴다. */
+    private volatile int generation;
+    /** 열어 둔 Mapsforge 지도. 여는 데 오래 걸려 작업 스레드에서 연다. */
+    private volatile OfflineMap offline;
+    private boolean overlayFailed;
+    private final Timer retry = new Timer(RETRY_MS, e -> repaint());
+
+    private List<TrackPath> tracks = List.of();
+    private final List<Path2D> trackShapes = new ArrayList<>();
+    private int shapeZoom = -1;
+
+    private double centerX = TileKey.worldX(127.5);
+    private double centerY = TileKey.worldY(36.5);
+    private int zoom = 7;
+    private boolean fitPending;
+    private Profile.Sample highlighted;
+
+    /** @param onHover 마우스가 가리키는 경로 위의 점. 경로에서 벗어나면 null */
+    MapView(TileSource source, MapSettings settings, Consumer<Profile.Sample> onHover) {
+        this.source = source;
+        this.settings = settings;
+        setOpaque(true);
+        setFocusable(true);
+        setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+        retry.setRepeats(false);
+        MouseAdapter mouse = new MouseAdapter() {
+            private Point last;
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                last = e.getPoint();
+                requestFocusInWindow();
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (last == null) return;
+                moveBy(last.x - e.getX(), last.y - e.getY());
+                last = e.getPoint();
+            }
+
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                Profile.Sample sample = sampleAt(e.getPoint());
+                if (sample != highlighted) onHover.accept(sample);
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                onHover.accept(null);
+            }
+
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) zoomBy(1, e.getPoint());
+            }
+
+            @Override
+            public void mouseWheelMoved(MouseWheelEvent e) {
+                if (e.getWheelRotation() != 0) zoomBy(e.getWheelRotation() < 0 ? 1 : -1, e.getPoint());
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
+        addMouseWheelListener(mouse);
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                if (fitPending) fit();
+            }
+        });
+    }
+
+    void setSettings(MapSettings settings) {
+        this.settings = settings;
+        reset();
+        repaint();
+    }
+
+    private void reset() {
+        generation++;
+        images.clear();
+        labels.clear();
+        pending.clear();
+        failed.clear();
+        overlayFailed = false;
+    }
+
+    void setTracks(List<TrackPath> tracks) {
+        this.tracks = tracks;
+        highlighted = null;
+        shapeZoom = -1;
+        fit();
+    }
+
+    /** 모든 궤적이 보이도록 위치와 배율을 맞춘다. */
+    void fit() {
+        fitPending = getWidth() == 0 || getHeight() == 0;
+        if (fitPending || tracks.isEmpty()) return;
+        double minX = 1, minY = 1, maxX = 0, maxY = 0;
+        for (TrackPath t : tracks) {
+            for (List<double[]> segment : t.segments()) {
+                for (double[] p : segment) {
+                    double x = TileKey.worldX(p[1]), y = TileKey.worldY(p[0]);
+                    minX = Math.min(minX, x);
+                    maxX = Math.max(maxX, x);
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                }
+            }
+        }
+        centerX = (minX + maxX) / 2;
+        centerY = (minY + maxY) / 2;
+        double w = Math.max(100, getWidth() - 120), h = Math.max(100, getHeight() - 120);
+        zoom = 16;
+        while (zoom > MIN_ZOOM && ((maxX - minX) * worldSize() > w || (maxY - minY) * worldSize() > h)) zoom--;
+        repaint();
+    }
+
+    void zoomBy(int step) {
+        zoomBy(step, new Point(getWidth() / 2, getHeight() / 2));
+    }
+
+    private void zoomBy(int step, Point anchor) {
+        int next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom + step));
+        if (next == zoom) return;
+        double dx = anchor.x - getWidth() / 2.0, dy = anchor.y - getHeight() / 2.0;
+        double x = centerX + dx / worldSize(), y = centerY + dy / worldSize();
+        zoom = next;
+        centerX = x - dx / worldSize();
+        centerY = y - dy / worldSize();
+        moveBy(0, 0);
+    }
+
+    void moveBy(double dx, double dy) {
+        centerX = Math.max(0, Math.min(1, centerX + dx / worldSize()));
+        centerY = Math.max(0, Math.min(1, centerY + dy / worldSize()));
+        repaint();
+    }
+
+    private double worldSize() {
+        return TILE * (double) (1L << zoom);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        Graphics2D g = (Graphics2D) graphics.create();
+        Theme.smooth(g);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setColor(MapStyle.LAND);
+        g.fillRect(0, 0, getWidth(), getHeight());
+
+        double scale = Math.max(1, g.getTransform().getScaleX()); // 고해상도 화면에서도 선명하게
+        if (scale != imageScale) {
+            reset();
+            imageScale = scale;
+        }
+        // 화면 왼쪽 위의 세계 픽셀 좌표
+        long left = Math.round(centerX * worldSize() - getWidth() / 2.0);
+        long top = Math.round(centerY * worldSize() - getHeight() / 2.0);
+
+        paintTiles(g, left, top);
+        paintTracks(g, left, top);
+        List<Rectangle> occupied = new ArrayList<>();
+        paintMarkers(g, left, top, occupied);
+        paintLabels(g, left, top, occupied);
+        paintHighlight(g, left, top);
+        OfflineMap open = settings.base() == MapSource.MAPSFORGE ? offline : null;
+        if (!failed.isEmpty() && settings.base() == MapSource.MAPSFORGE) {
+            paintNotice(g, "지도나 테마 파일을 읽지 못했습니다. 파일이 옮겨지지 않았는지 확인하거나 다른 지도를 골라 주세요.");
+        } else if (settings.base() == MapSource.MAPSFORGE && open == null) {
+            paintNotice(g, "지도와 테마를 읽는 중…");
+        } else if (open != null && !open.area.contains(centerX, centerY)) {
+            paintNotice(g, settings.label() + " 지도에는 이 지역이 들어 있지 않습니다.");
+        } else if (open != null && !images.keySet().containsAll(wanted)) {
+            paintNotice(g, "지도를 그리는 중…");
+        } else if (!failed.isEmpty()) {
+            paintNotice(g, settings.base().label + " 지도를 불러오지 못했습니다. 인터넷 연결을 확인하거나 다른 지도를 골라 주세요.");
+        } else if (overlayFailed) {
+            paintNotice(g, "등고선이나 음영기복 일부를 불러오지 못했습니다.");
+        }
+        g.dispose();
+    }
+
+    private void paintTiles(Graphics2D g, long left, long top) {
+        int count = 1 << zoom;
+        Set<TileKey> visible = new LinkedHashSet<>();
+        for (long y = Math.max(0, Math.floorDiv(top, TILE)); y < count && y * TILE < top + getHeight(); y++) {
+            for (long x = Math.max(0, Math.floorDiv(left, TILE)); x < count && x * TILE < left + getWidth(); x++) {
+                visible.add(new TileKey(zoom, (int) x, (int) y));
+            }
+        }
+        wanted = visible;
+        failed.keySet().retainAll(visible);
+        for (TileKey key : visible) {
+            int x = (int) ((long) key.x() * TILE - left), y = (int) ((long) key.y() * TILE - top);
+            BufferedImage image = images.get(key);
+            if (image != null) {
+                g.drawImage(image, x, y, TILE, TILE, null);
+            } else {
+                paintAncestor(g, key, x, y);
+                request(key);
+            }
+        }
+        int capacity = Math.max(40, visible.size() * 2);
+        var oldest = images.keySet().iterator();
+        while (images.size() > capacity && oldest.hasNext()) {
+            oldest.next();
+            oldest.remove();
+        }
+    }
+
+    /** 타일을 받는 동안 이미 있는 낮은 배율 그림을 늘려 보여 준다. */
+    private void paintAncestor(Graphics2D g, TileKey key, int x, int y) {
+        for (int up = 1; up <= 4 && up <= key.z(); up++) {
+            BufferedImage image = images.get(key.ancestor(up));
+            if (image == null) continue;
+            int parts = 1 << up;
+            double part = image.getWidth() / (double) parts;
+            int sx = (int) ((key.x() & (parts - 1)) * part), sy = (int) ((key.y() & (parts - 1)) * part);
+            g.drawImage(image, x, y, x + TILE, y + TILE, sx, sy, (int) (sx + part), (int) (sy + part), null);
+            return;
+        }
+    }
+
+    private void request(TileKey key) {
+        Long failedAt = failed.get(key);
+        if (failedAt != null && System.currentTimeMillis() - failedAt < RETRY_MS) {
+            if (!retry.isRunning()) retry.start();
+            return;
+        }
+        if (!pending.add(key)) return;
+        double scale = imageScale;
+        int id = generation;
+        MapSettings chosen = settings;
+        workers.execute(() -> {
+            Rendered image = null;
+            boolean error = false;
+            if (id == generation && wanted.contains(key)) { // 그사이 화면 밖으로 나갔으면 받지 않는다.
+                try {
+                    image = render(key, chosen, scale);
+                } catch (Exception e) {
+                    error = true;
+                }
+            }
+            Rendered result = image;
+            boolean broken = error;
+            SwingUtilities.invokeLater(() -> {
+                if (id != generation) return; // 그사이 다른 지도로 바꿨다.
+                pending.remove(key);
+                if (broken) {
+                    failed.put(key, System.currentTimeMillis());
+                } else if (result != null) {
+                    failed.remove(key);
+                    images.put(key, result.image);
+                    overlayFailed |= result.overlayFailed;
+                }
+                if (wanted.contains(key)) repaint();
+            });
+        });
+    }
+
+    private record Rendered(BufferedImage image, boolean overlayFailed) {}
+
+    private Rendered render(TileKey key, MapSettings chosen, double scale) throws Exception {
+        if (chosen.base() == MapSource.MAPSFORGE) {
+            return new Rendered(offline(chosen.offline(), scale).render(key), false);
+        }
+        if (chosen.base().raster()) return new Rendered(renderRaster(key, chosen.base(), scale), false);
+        MapStyle.Layer base = layer(chosen.base(), key), hillshade = null, contours = null;
+        boolean overlayFailed = false;
+        try {
+            if (chosen.hillshade()) hillshade = layer(MapSource.HILLSHADE, key);
+            if (chosen.contours()) contours = layer(MapSource.CONTOURS, key);
+        } catch (IOException e) {
+            overlayFailed = true; // 겹치는 지도가 없어도 바탕 지도는 보여 준다.
+        }
+        int size = (int) Math.ceil(TILE * scale);
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        Theme.smooth(g);
+        g.setColor(MapStyle.LAND);
+        g.fillRect(0, 0, size, size);
+        g.scale(size / (double) TILE, size / (double) TILE);
+        MapStyle.paint(g, base, hillshade, contours, key.z());
+        g.dispose();
+        return new Rendered(image, overlayFailed);
+    }
+
+    private synchronized OfflineMap offline(OfflineMap.Choice choice, double scale) throws IOException {
+        OfflineMap open = offline;
+        if (open != null && open.choice.equals(choice) && open.scale == scale) return open;
+        offline = null;
+        if (open != null) open.close();
+        return offline = new OfflineMap(choice, scale);
+    }
+
+    /** 화면 타일은 512픽셀이고 그림은 256픽셀이라, 한 단계 높은 배율의 그림 네 장을 붙인다. */
+    private BufferedImage renderRaster(TileKey key, MapSource from, double scale) throws Exception {
+        int size = (int) Math.ceil(TILE * scale);
+        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        g.setColor(MapStyle.LAND);
+        g.fillRect(0, 0, size, size);
+        g.scale(size / (double) TILE, size / (double) TILE);
+        try {
+            if (key.z() < from.maxZoom) {
+                int half = TILE / 2;
+                for (int i = 0; i < 4; i++) {
+                    int dx = i % 2, dy = i / 2;
+                    TileKey part = new TileKey(key.z() + 1, key.x() * 2 + dx, key.y() * 2 + dy);
+                    g.drawImage(source.loadImage(from, part), dx * half, dy * half, half, half, null);
+                }
+            } else {
+                int parts = 1 << (key.z() - from.maxZoom);
+                g.drawImage(source.loadImage(from, key.data(from)), -(key.x() & (parts - 1)) * TILE,
+                        -(key.y() & (parts - 1)) * TILE, TILE * parts, TILE * parts, null);
+            }
+        } finally {
+            g.dispose();
+        }
+        return image;
+    }
+
+    private MapStyle.Layer layer(MapSource from, TileKey key) throws IOException, InterruptedException {
+        TileKey data = key.data(from);
+        int parts = 1 << (key.z() - data.z());
+        AffineTransform toPixels = new AffineTransform();
+        toPixels.translate(-(key.x() & (parts - 1)) * (double) TILE, -(key.y() & (parts - 1)) * (double) TILE);
+        toPixels.scale(TILE * (double) parts, TILE * (double) parts);
+        return new MapStyle.Layer(source.load(from, data), toPixels);
+    }
+
+    private void paintTracks(Graphics2D g, long left, long top) {
+        if (shapeZoom != zoom) buildTrackShapes();
+        Graphics2D t = (Graphics2D) g.create();
+        t.translate(-left, -top);
+        for (boolean halo : new boolean[] {true, false}) {
+            t.setStroke(new BasicStroke(halo ? 8 : 4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            for (int i = 0; i < trackShapes.size(); i++) {
+                t.setColor(halo ? Color.WHITE : trackColor(i));
+                t.draw(trackShapes.get(i));
+            }
+        }
+        t.dispose();
+    }
+
+    /** 현재 배율에서 구분되지 않는 점을 빼고 궤적 모양을 만든다. */
+    private void buildTrackShapes() {
+        trackShapes.clear();
+        shapeZoom = zoom;
+        for (TrackPath track : tracks) {
+            Path2D path = new Path2D.Double();
+            for (List<double[]> segment : track.segments()) {
+                double lastX = 0, lastY = 0;
+                for (int i = 0; i < segment.size(); i++) {
+                    double x = TileKey.worldX(segment.get(i)[1]) * worldSize();
+                    double y = TileKey.worldY(segment.get(i)[0]) * worldSize();
+                    if (i == 0) path.moveTo(x, y);
+                    else if (i == segment.size() - 1 || Math.hypot(x - lastX, y - lastY) >= 1.5) path.lineTo(x, y);
+                    else continue;
+                    lastX = x;
+                    lastY = y;
+                }
+            }
+            trackShapes.add(path);
+        }
+    }
+
+    private Point2D screen(double lat, double lon, long left, long top) {
+        return new Point2D.Double(TileKey.worldX(lon) * worldSize() - left, TileKey.worldY(lat) * worldSize() - top);
+    }
+
+    private record Marker(Point2D at, String text, Color color, double radius) {
+        Shape dot() {
+            return new Ellipse2D.Double(at.getX() - radius, at.getY() - radius, radius * 2, radius * 2);
+        }
+    }
+
+    private void paintMarkers(Graphics2D g, long left, long top, List<Rectangle> occupied) {
+        List<Marker> markers = new ArrayList<>(); // 앞에 있을수록 먼저 이름을 적는다.
+        for (TrackPath track : tracks) {
+            List<double[]> lastSegment = track.segments().get(track.segments().size() - 1);
+            double[] first = track.segments().get(0).get(0), last = lastSegment.get(lastSegment.size() - 1);
+            Point2D start = screen(first[0], first[1], left, top), end = screen(last[0], last[1], left, top);
+            if (start.distance(end) < 24) {
+                markers.add(new Marker(start, "출발·도착", START, 7));
+            } else {
+                markers.add(new Marker(start, "출발", START, 7));
+                markers.add(new Marker(end, "도착", END, 7));
+            }
+        }
+        for (TrackPath track : tracks) {
+            for (TrackPath.Place w : track.waypoints()) {
+                markers.add(new Marker(screen(w.lat(), w.lon(), left, top), w.name(), WAYPOINT, 5));
+            }
+            if (!track.waypoints().isEmpty()) continue;
+            // 저장된 지점이 없는 기록은 거리로 위치를 알려 준다.
+            for (Profile.Mark m : track.profile().kilometers()) {
+                markers.add(new Marker(screen(m.at().lat(), m.at().lon(), left, top), m.name(), KILOMETER, 4));
+            }
+        }
+        Rectangle view = new Rectangle(0, 0, getWidth(), getHeight());
+        markers.removeIf(m -> !view.contains(m.at));
+        // 이름이 다른 점을 가리지 않도록 점을 모두 찍은 다음 빈자리에 이름을 적는다.
+        for (int i = markers.size() - 1; i >= 0; i--) {
+            Marker m = markers.get(i);
+            g.setColor(m.color);
+            g.fill(m.dot());
+            g.setColor(Color.WHITE);
+            g.setStroke(new BasicStroke(2));
+            g.draw(m.dot());
+            occupied.add(m.dot().getBounds());
+        }
+        for (Marker m : markers) paintName(g, m, occupied);
+    }
+
+    private static void paintName(Graphics2D g, Marker marker, List<Rectangle> occupied) {
+        g.setFont(Theme.font(Font.BOLD, 13));
+        FontMetrics m = g.getFontMetrics();
+        int w = m.stringWidth(marker.text), h = m.getHeight(), gap = (int) marker.radius + 5;
+        int x = (int) marker.at.getX(), y = (int) marker.at.getY();
+        // 오른쪽, 왼쪽, 위, 아래 순서로 빈자리를 찾는다.
+        Rectangle[] spots = {
+            new Rectangle(x + gap, y - h / 2, w, h), new Rectangle(x - gap - w, y - h / 2, w, h),
+            new Rectangle(x - w / 2, y - gap - h, w, h), new Rectangle(x - w / 2, y + gap, w, h)};
+        for (Rectangle spot : spots) {
+            if (occupied.stream().anyMatch(spot::intersects)) continue;
+            outlined(g, marker.text, spot.x, spot.y + m.getAscent(), marker.color.darker());
+            occupied.add(spot);
+            return;
+        }
+    }
+
+    void highlight(Profile.Sample sample) {
+        if (highlighted == sample) return;
+        highlighted = sample;
+        repaint();
+    }
+
+    private void paintHighlight(Graphics2D g, long left, long top) {
+        if (highlighted == null) return;
+        Point2D at = screen(highlighted.lat(), highlighted.lon(), left, top);
+        for (int radius : new int[] {10, 7, 3}) {
+            g.setColor(radius == 7 ? END : Color.WHITE);
+            g.fill(new Ellipse2D.Double(at.getX() - radius, at.getY() - radius, radius * 2, radius * 2));
+        }
+        if (highlighted.time() == null || !new Rectangle(0, 0, getWidth(), getHeight()).contains(at)) return;
+        // 지점 위에 시각을 적는다. 화면 밖으로 나가면 안쪽으로 밀거나 아래에 적는다.
+        String time = TIME.format(highlighted.time().atZone(ZoneId.systemDefault()));
+        Dimension size = Theme.bubbleSize(g, time);
+        int gap = 14;
+        int x = (int) Math.max(4, Math.min(getWidth() - size.width - 4, at.getX() - size.width / 2.0));
+        int y = (int) at.getY() - gap - size.height;
+        Theme.paintBubble(g, time, x, y < 4 ? (int) at.getY() + gap : y);
+    }
+
+    /** 마우스 가까이를 지나는 경로 위의 점. 없으면 null. */
+    private Profile.Sample sampleAt(Point mouse) {
+        double left = centerX * worldSize() - getWidth() / 2.0, top = centerY * worldSize() - getHeight() / 2.0;
+        Profile.Sample best = null;
+        double nearest = HOVER_RANGE;
+        for (TrackPath track : tracks) {
+            for (Profile.Sample s : track.profile().samples()) {
+                double d = screen(s.lat(), s.lon(), Math.round(left), Math.round(top)).distance(mouse);
+                if (d >= nearest) continue;
+                nearest = d;
+                best = s;
+            }
+        }
+        return best;
+    }
+
+    static Color trackColor(int index) {
+        return TRACK_COLORS[index % TRACK_COLORS.length];
+    }
+
+    private void paintLabels(Graphics2D g, long left, long top, List<Rectangle> occupied) {
+        Set<LabelKey> dataTiles = new LinkedHashSet<>();
+        for (TileKey key : wanted) {
+            if (!settings.base().raster()) dataTiles.add(new LabelKey(settings.base(), key.data(settings.base())));
+            if (settings.showsContours()) dataTiles.add(new LabelKey(MapSource.CONTOURS, key.data(MapSource.CONTOURS)));
+        }
+        labels.keySet().retainAll(dataTiles);
+        List<MapStyle.Label> candidates = new ArrayList<>();
+        for (LabelKey key : dataTiles) {
+            List<MapStyle.Label> tileLabels = labels.get(key);
+            if (tileLabels == null) {
+                VectorTile tile = source.loaded(key.source, key.tile);
+                if (tile == null) continue;
+                tileLabels = key.source == MapSource.CONTOURS
+                        ? MapStyle.contourLabels(tile, key.tile) : MapStyle.labels(tile, key.tile);
+                labels.put(key, tileLabels);
+            }
+            for (MapStyle.Label label : tileLabels) if (zoom >= label.minZoom()) candidates.add(label);
+        }
+        candidates.sort(Comparator.comparingInt(MapStyle.Label::priority));
+
+        Rectangle view = new Rectangle(0, 0, getWidth(), getHeight());
+        Map<String, List<Point2D>> placed = new HashMap<>();
+        for (MapStyle.Label label : candidates) {
+            double x = label.x() * worldSize() - left, y = label.y() * worldSize() - top;
+            if (!view.contains(x, y)) continue;
+            g.setFont(Theme.font(label.fontStyle(), label.size()));
+            FontMetrics m = g.getFontMetrics();
+            int w = m.stringWidth(label.text());
+            if (label.length() * worldSize() < w) continue; // 길보다 긴 이름은 생략
+            double cos = Math.abs(Math.cos(label.angle())), sin = Math.abs(Math.sin(label.angle()));
+            double bw = w * cos + m.getHeight() * sin, bh = w * sin + m.getHeight() * cos;
+            double textY = label.peak() ? y + 13 : y;
+            Rectangle box = new Rectangle((int) (x - bw / 2) - 3, (int) (textY - bh / 2) - 1, (int) bw + 6, (int) bh + 2);
+            if (label.peak()) box.add(new Rectangle((int) x - 5, (int) y - 6, 10, 10));
+            if (occupied.stream().anyMatch(box::intersects)) continue;
+            Point2D at = new Point2D.Double(x, y);
+            List<Point2D> same = placed.computeIfAbsent(label.text(), k -> new ArrayList<>());
+            if (same.stream().anyMatch(p -> p.distance(at) < 300)) continue;
+            same.add(at);
+            occupied.add(box);
+
+            if (label.peak()) {
+                Path2D triangle = new Path2D.Double();
+                triangle.moveTo(x, y - 6);
+                triangle.lineTo(x + 5, y + 3);
+                triangle.lineTo(x - 5, y + 3);
+                triangle.closePath();
+                g.setColor(label.color());
+                g.fill(triangle);
+            }
+            Graphics2D t = (Graphics2D) g.create();
+            t.translate(x, textY);
+            t.rotate(label.angle());
+            outlined(t, label.text(), -w / 2f, m.getAscent() - m.getHeight() / 2f, label.color());
+            t.dispose();
+        }
+    }
+
+    /** 지도 위에서도 읽히도록 흰 테두리를 두른 글자. */
+    static void outlined(Graphics2D g, String text, float x, float y, Color color) {
+        if (text.isEmpty()) return;
+        Shape shape = new TextLayout(text, g.getFont(), g.getFontRenderContext())
+                .getOutline(AffineTransform.getTranslateInstance(x, y));
+        g.setStroke(new BasicStroke(3, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(new Color(255, 255, 255, 225));
+        g.draw(shape);
+        g.setColor(color);
+        g.fill(shape);
+    }
+
+    private void paintNotice(Graphics2D g, String text) {
+        g.setFont(Theme.font(Font.PLAIN, 13));
+        FontMetrics m = g.getFontMetrics();
+        int w = m.stringWidth(text) + 28, x = (getWidth() - w) / 2;
+        g.setColor(new Color(0x25302B));
+        g.fillRoundRect(x, 14, w, 32, 8, 8);
+        g.setColor(Color.WHITE);
+        g.drawString(text, x + 14, 14 + 21);
+    }
+}

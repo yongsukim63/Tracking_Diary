@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<style>
+  html, body, #map { width: 100%; height: 100%; margin: 0; }
+  body { font: 14px "Malgun Gothic", sans-serif; color: #25302b; }
+  .label { position: relative; white-space: nowrap; font-weight: bold; }
+  .label i { position: absolute; left: -7px; top: -7px; width: 10px; height: 10px; border: 2px solid #fff;
+             border-radius: 50%; box-shadow: 0 0 3px #0008; }
+  .label span { position: absolute; left: 11px; top: -10px;
+                text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
+  #error { display: none; position: fixed; z-index: 1000; left: 50%; top: 20%; transform: translateX(-50%);
+           max-width: 560px; padding: 20px 26px; background: #fff; border: 1px solid #b4bcb7; border-radius: 8px;
+           line-height: 1.7; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="error"></div>
+<script>
+const provider = "__PROVIDER__", key = "__KEY__", tracks = __TRACKS__;
+const colors = ["#d62839", "#2456c6", "#8a2bb0"];
+
+function fail() {
+  const steps = provider === "naver"
+    ? ["Client ID(ncpKeyId)가 맞는지", "Application에서 Dynamic Map을 선택했는지", "Web 서비스 URL에 http://localhost 를 등록했는지(포트 번호 없이)"]
+    : ["JavaScript 키가 맞는지(REST API 키 아님)", "앱에서 카카오맵 사용 설정이 켜져 있는지", "JavaScript SDK 도메인에 " + location.origin + " 을 등록했는지"];
+  const box = document.getElementById("error");
+  box.textContent = "지도를 불러오지 못했습니다. 인터넷 연결과 아래 내용을 확인한 뒤 앱의 지도 메뉴에서 키를 다시 저장해 주세요.";
+  const list = document.createElement("ul");
+  for (const step of steps) list.appendChild(document.createElement("li")).textContent = step;
+  box.appendChild(list);
+  box.style.display = "block";
+}
+
+function label(text, color) {
+  const box = document.createElement("div");
+  box.className = "label";
+  box.appendChild(document.createElement("i")).style.background = color;
+  const span = box.appendChild(document.createElement("span"));
+  span.textContent = text;
+  span.style.color = color;
+  return box;
+}
+
+/** 지도 회사마다 다른 부분만 api로 받아 궤적과 이름표를 그린다. */
+function draw(api) {
+  tracks.forEach((track, i) => {
+    for (const [color, weight] of [["#ffffff", 9], [colors[i % colors.length], 5]]) {
+      for (const segment of track.segments) api.line(segment, color, weight);
+    }
+    const first = track.segments[0][0], last = track.segments.at(-1).at(-1);
+    const near = Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.0005;
+    for (const [name, lat, lon] of track.waypoints) api.mark([lat, lon], label(name, "#b35f00"));
+    if (!near) api.mark(last, label("도착", "#2b2b2b"));
+    api.mark(first, label(near ? "출발·도착" : "출발", "#1b8a4b"));
+  });
+  api.fit(tracks.flatMap(t => t.segments.flat()));
+}
+
+function naverMap() {
+  const m = naver.maps, at = p => new m.LatLng(p[0], p[1]);
+  const map = new m.Map("map", {center: at(tracks[0].segments[0][0]), zoom: 13, mapTypeControl: true, zoomControl: true, scaleControl: true});
+  draw({
+    line: (points, color, weight) => new m.Polyline({map, path: points.map(at), strokeColor: color, strokeWeight: weight,
+      strokeOpacity: 1, strokeLineCap: "round", strokeLineJoin: "round"}),
+    mark: (p, element) => new m.Marker({map, position: at(p), icon: {content: element, anchor: new m.Point(0, 0)}}),
+    fit: points => {
+      const lats = points.map(p => p[0]), lons = points.map(p => p[1]);
+      const min = (a, b) => Math.min(a, b), max = (a, b) => Math.max(a, b);
+      map.fitBounds(new m.LatLngBounds(at([lats.reduce(min), lons.reduce(min)]), at([lats.reduce(max), lons.reduce(max)])));
+    }
+  });
+}
+
+function kakaoMap() {
+  const m = kakao.maps, at = p => new m.LatLng(p[0], p[1]);
+  const map = new m.Map(document.getElementById("map"), {center: at(tracks[0].segments[0][0]), level: 7});
+  map.addControl(new m.MapTypeControl(), m.ControlPosition.TOPRIGHT);
+  map.addControl(new m.ZoomControl(), m.ControlPosition.RIGHT);
+  draw({
+    line: (points, color, weight) => new m.Polyline({map, path: points.map(at), strokeColor: color, strokeWeight: weight, strokeOpacity: 1}),
+    mark: (p, element) => new m.CustomOverlay({map, position: at(p), content: element, xAnchor: 0, yAnchor: 0}),
+    fit: points => {
+      const bounds = new m.LatLngBounds();
+      points.forEach(p => bounds.extend(at(p)));
+      map.setBounds(bounds);
+    }
+  });
+}
+
+window.navermap_authFailure = fail; // 네이버 SDK가 인증에 실패하면 부른다.
+const sdk = document.createElement("script");
+sdk.onerror = fail;
+if (provider === "naver") {
+  sdk.src = "https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=" + key;
+  sdk.onload = naverMap;
+} else {
+  sdk.src = "https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&appkey=" + key;
+  sdk.onload = () => kakao.maps.load(kakaoMap);
+}
+document.head.appendChild(sdk);
+</script>
+</body>
+</html>

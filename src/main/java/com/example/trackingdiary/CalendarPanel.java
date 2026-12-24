@@ -1,0 +1,204 @@
+package com.example.trackingdiary;
+
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import javax.swing.AbstractAction;
+import javax.swing.JComponent;
+import javax.swing.KeyStroke;
+
+/** 한 달 달력. 기록이 있는 날에는 경로 모양, 거리, 제목을 보여 준다. */
+final class CalendarPanel extends JComponent {
+    private static final int HEADER = 32;
+    private static final String[] DAYS = {"일", "월", "화", "수", "목", "금", "토"};
+
+    private final Consumer<LocalDate> onSelect;
+    private LocalDate selected = LocalDate.now();
+    private Map<LocalDate, DayRecord> records = Map.of();
+
+    /** @param onOpenMap 선택한 날짜의 경로를 지도에서 열 때 부른다. */
+    CalendarPanel(Consumer<LocalDate> onSelect, Runnable onOpenMap) {
+        this.onSelect = onSelect;
+        setPreferredSize(new Dimension(780, 640));
+        setMinimumSize(new Dimension(420, 360));
+        setFocusable(true);
+        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                requestFocusInWindow();
+                LocalDate date = dateAt(e.getX(), e.getY());
+                if (date == null) return;
+                boolean route = onRoute(e);
+                onSelect.accept(date);
+                if (route && date.equals(selected)) onOpenMap.run();
+            }
+        });
+        setToolTipText(""); // 툴팁 사용. 내용은 getToolTipText에서 정한다.
+        getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "map");
+        getActionMap().put("map", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                onOpenMap.run();
+            }
+        });
+        bind("LEFT", -1);
+        bind("RIGHT", 1);
+        bind("UP", -7);
+        bind("DOWN", 7);
+    }
+
+    private void bind(String key, int days) {
+        getInputMap().put(KeyStroke.getKeyStroke(key), key);
+        getActionMap().put(key, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                onSelect.accept(selected.plusDays(days));
+            }
+        });
+    }
+
+    void show(LocalDate selected, Map<LocalDate, DayRecord> records) {
+        this.selected = selected;
+        this.records = records;
+        repaint();
+    }
+
+    /** 달력 첫 칸(그 달 1일이 속한 주의 일요일). */
+    private LocalDate firstCell() {
+        LocalDate first = selected.withDayOfMonth(1);
+        return first.minusDays(first.getDayOfWeek().getValue() % 7);
+    }
+
+    private int weeks() {
+        LocalDate first = selected.withDayOfMonth(1);
+        return (first.getDayOfWeek().getValue() % 7 + first.lengthOfMonth() + 6) / 7;
+    }
+
+    private Rectangle cell(int index) {
+        int column = index % 7, row = index / 7, rows = weeks();
+        int bodyHeight = getHeight() - HEADER;
+        int x = column * getWidth() / 7, y = HEADER + row * bodyHeight / rows;
+        return new Rectangle(x, y, (column + 1) * getWidth() / 7 - x, HEADER + (row + 1) * bodyHeight / rows - y);
+    }
+
+    private LocalDate dateAt(int x, int y) {
+        for (int i = 0; i < weeks() * 7; i++) {
+            if (cell(i).contains(x, y)) return firstCell().plusDays(i);
+        }
+        return null;
+    }
+
+    private static Rectangle routeArea(Rectangle cell) {
+        return new Rectangle(cell.x + 14, cell.y + 36, cell.width - 28, cell.height - 36 - 30);
+    }
+
+    /** 마우스가 경로 그림 위에 있는지. */
+    private boolean onRoute(MouseEvent e) {
+        for (int i = 0; i < weeks() * 7; i++) {
+            if (!routeArea(cell(i)).contains(e.getPoint())) continue;
+            LocalDate date = firstCell().plusDays(i);
+            DayRecord record = date.getMonth() == selected.getMonth() ? records.get(date) : null;
+            return record != null && !record.summaries().isEmpty();
+        }
+        return false;
+    }
+
+    @Override
+    public String getToolTipText(MouseEvent e) {
+        return onRoute(e) ? "클릭하면 지도에서 봅니다" : null;
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        Graphics2D g = (Graphics2D) graphics.create();
+        Theme.smooth(g);
+        g.setColor(Theme.BACKGROUND);
+        g.fillRect(0, 0, getWidth(), getHeight());
+
+        g.setFont(Theme.font(Font.PLAIN, 13));
+        for (int i = 0; i < 7; i++) {
+            Rectangle r = cell(i);
+            g.setColor(dayColor(i, Theme.MUTED));
+            g.drawString(DAYS[i], r.x + 10, 21);
+        }
+        LocalDate first = firstCell();
+        for (int i = 0; i < weeks() * 7; i++) {
+            paintDay((Graphics2D) g.create(), first.plusDays(i), i % 7, cell(i));
+        }
+        g.dispose();
+    }
+
+    private static Color dayColor(int column, Color weekday) {
+        return column == 0 ? Theme.SUNDAY : column == 6 ? Theme.SATURDAY : weekday;
+    }
+
+    private void paintDay(Graphics2D g, LocalDate date, int column, Rectangle r) {
+        g.clip(r);
+        boolean inMonth = YearMonth.from(date).equals(YearMonth.from(selected));
+        if (date.equals(selected)) {
+            g.setColor(Theme.SELECTED);
+            g.fill(r);
+        }
+        g.setColor(Theme.LINE);
+        g.drawLine(r.x, r.y, r.x + r.width, r.y);
+        if (column > 0) g.drawLine(r.x, r.y, r.x, r.y + r.height);
+
+        boolean today = date.equals(LocalDate.now());
+        String number = String.valueOf(date.getDayOfMonth());
+        g.setFont(Theme.font(today ? Font.BOLD : Font.PLAIN, 14));
+        FontMetrics numberMetrics = g.getFontMetrics();
+        if (today) {
+            int w = Math.max(24, numberMetrics.stringWidth(number) + 10);
+            g.setColor(Theme.ACCENT);
+            g.fillRoundRect(r.x + 5, r.y + 5, w, 24, 24, 24);
+            g.setColor(Color.WHITE);
+            g.drawString(number, r.x + 5 + (w - numberMetrics.stringWidth(number)) / 2, r.y + 22);
+        } else {
+            g.setColor(inMonth ? dayColor(column, Theme.TEXT) : Theme.FAINT);
+            g.drawString(number, r.x + 10, r.y + 22);
+        }
+
+        DayRecord record = inMonth ? records.get(date) : null;
+        if (record != null) {
+            List<TrackSummary> tracks = record.summaries();
+            if (!tracks.isEmpty()) {
+                g.setFont(Theme.font(Font.BOLD, 13));
+                String distance = DiaryWriter.distance(record.distanceM());
+                g.setColor(Theme.ACCENT);
+                g.drawString(distance, r.x + r.width - 9 - g.getFontMetrics().stringWidth(distance), r.y + 22);
+                Theme.paintRoutes(g, tracks, routeArea(r), 1.8f, false);
+            }
+            g.setFont(Theme.font(Font.PLAIN, 12));
+            g.setColor(Theme.TEXT);
+            g.drawString(fit(record.headline(), g.getFontMetrics(), r.width - 18), r.x + 10, r.y + r.height - 10);
+        }
+        if (date.equals(selected) && isFocusOwner()) {
+            g.setColor(Theme.ACCENT);
+            g.drawRect(r.x + 1, r.y + 1, r.width - 3, r.height - 3);
+        }
+        g.dispose();
+    }
+
+    private static String fit(String text, FontMetrics metrics, int width) {
+        if (metrics.stringWidth(text) <= width) return text;
+        int end = text.length();
+        while (end > 0 && metrics.stringWidth(text.substring(0, end) + "…") > width) {
+            end = text.offsetByCodePoints(end, -1);
+        }
+        return text.substring(0, end) + "…";
+    }
+}
