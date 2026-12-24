@@ -152,6 +152,21 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void usesLocalTimeOfTrack() throws IOException {
+        assertEquals(java.util.Optional.of(SEOUL), TimeZones.find(36.73, 129.33));
+        assertEquals(ZoneId.of("Asia/Kathmandu"), TimeZones.at(27.98, 86.83));
+        assertEquals(ZoneId.of("Africa/Dar_es_Salaam"), TimeZones.at(-3.07, 37.35));
+        // 네팔은 UTC+5:45라 한국으로는 이튿날 새벽인 기록도 그곳에서는 전날 저녁이다.
+        Path file = gpx("<trk><trkseg><trkpt lat=\"27.98\" lon=\"86.83\"><time>2026-05-02T16:00:00Z</time></trkpt></trkseg></trk>");
+        TrackSummary t = GpxAnalyzer.analyze(file);
+        assertEquals(LocalDate.of(2026, 5, 2), t.start().atZone(t.zone()).toLocalDate());
+        assertEquals(java.time.LocalTime.of(21, 45), GpxAnalyzer.readPath(file).profile().samples().get(0).time().toLocalTime());
+        // 여름의 알프스는 서머타임(UTC+2)
+        assertEquals(java.time.ZoneOffset.ofHours(2),
+                TimeZones.at(45.98, 7.66).getRules().getOffset(java.time.Instant.parse("2026-07-01T00:00:00Z")));
+    }
+
+    @Test
     void choosesReadableAxisSteps() {
         assertEquals(1, ProfilePanel.niceStep(1), 1e-9);
         assertEquals(50, ProfilePanel.niceStep(21), 1e-9);

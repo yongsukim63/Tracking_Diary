@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -68,6 +69,9 @@ public final class GpxAnalyzer {
 
     private static Profile profile(List<Waypoint> waypoints, List<List<Point>> segments) {
         List<Profile.Sample> samples = new ArrayList<>();
+        Point start = segments.get(0).get(0);
+        boolean hasTime = segments.stream().flatMap(List::stream).anyMatch(p -> p.time != null);
+        ZoneId zone = hasTime ? TimeZones.at(start.lat, start.lon) : null;
         double total = 0;
         for (List<Point> segment : segments) {
             double[] meters = new double[segment.size()];
@@ -79,7 +83,7 @@ public final class GpxAnalyzer {
             for (int i = 0; i < meters.length; i++) {
                 Point p = segment.get(i);
                 samples.add(new Profile.Sample(meters[i], p.lat, p.lon, p.ele == null ? Double.NaN : p.ele,
-                        speeds[i], p.time, i == 0));
+                        speeds[i], p.time == null ? null : p.time.atZone(zone), i == 0));
             }
         }
         List<Point> track = segments.stream().flatMap(List::stream).toList();

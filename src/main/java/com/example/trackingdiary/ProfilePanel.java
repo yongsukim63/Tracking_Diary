@@ -15,8 +15,10 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.ToDoubleFunction;
 import javax.swing.BorderFactory;
@@ -190,7 +192,12 @@ final class ProfilePanel extends JComponent {
             }
             if (place != null) parts.add(place);
             parts.add(String.format("%.2f km", highlighted.meters / 1000));
-            if (s.time() != null) parts.add(TIME.format(s.time().atZone(ZoneId.systemDefault())));
+            if (s.time() != null) {
+                // PC와 시차가 있는 곳이면 어느 나라 시각인지 함께 적는다.
+                boolean same = s.time().getOffset().equals(ZoneId.systemDefault().getRules().getOffset(s.time().toInstant()));
+                parts.add(TIME.format(s.time())
+                        + (same ? "" : " (" + s.time().getZone().getDisplayName(TextStyle.FULL, Locale.KOREAN) + ")"));
+            }
             text = String.join("   ", parts);
         }
         g.setFont(Theme.font(highlighted == null ? Font.PLAIN : Font.BOLD, 12));

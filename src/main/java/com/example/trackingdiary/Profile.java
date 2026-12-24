@@ -1,6 +1,6 @@
 package com.example.trackingdiary;
 
-import java.time.Instant;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,10 +14,10 @@ public record Profile(List<Sample> samples, List<Mark> marks) {
      * @param meters       출발점부터 이동한 거리
      * @param ele          고도(m). 없으면 NaN
      * @param kmh          속도. 알 수 없으면 NaN
-     * @param time         기록 시각. 없으면 null
+     * @param time         그곳 시간대로 나타낸 기록 시각. 없으면 null
      * @param segmentStart 기록이 끊겼다가 다시 시작된 점인지
      */
-    public record Sample(double meters, double lat, double lon, double ele, double kmh, Instant time,
+    public record Sample(double meters, double lat, double lon, double ele, double kmh, ZonedDateTime time,
                          boolean segmentStart) {}
 
     /** 웨이포인트를 지나간 곳. */

@@ -34,7 +34,7 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 
 /** 달력(가운데)과 일기(오른쪽)로 이루어진 메인 창. */
 final class MainFrame extends JFrame {
-    private record Imported(LocalDate date, TrackSummary summary) {}
+    private record Imported(LocalDate date, TrackSummary summary, ZoneId zone) {}
 
     private final DiaryStore store;
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap);
@@ -208,7 +208,6 @@ final class MainFrame extends JFrame {
     void importFiles(List<File> files) {
         if (!openButton.isEnabled() || !save()) return;
         LocalDate fallbackDate = selected;
-        ZoneId zone = ZoneId.systemDefault();
         List<Imported> imported = new ArrayList<>();
         List<String> notices = new ArrayList<>();
         openButton.setEnabled(false);
@@ -220,12 +219,13 @@ final class MainFrame extends JFrame {
                     try {
                         Path path = file.toPath();
                         TrackSummary t = GpxAnalyzer.analyze(path);
+                        ZoneId zone = t.zone();
                         LocalDate date = t.hasTime() ? t.start().atZone(zone).toLocalDate() : fallbackDate;
                         if (!store.addTrack(date, path, t)) {
                             notices.add(file.getName() + ": " + date + "에 이미 등록된 파일입니다.");
                             continue;
                         }
-                        imported.add(new Imported(date, t));
+                        imported.add(new Imported(date, t, zone));
                         if (!t.hasTime()) {
                             notices.add(file.getName() + ": 시간 정보가 없어 선택한 날짜(" + date + ")에 기록했습니다.");
                         }
@@ -247,7 +247,7 @@ final class MainFrame extends JFrame {
                         notices.add(i.summary.name() + ": 경로는 보관했지만 일기 초안을 쓰지 못했습니다.");
                         continue;
                     }
-                    diary.append(DiaryWriter.draft(i.summary, i.date, zone));
+                    diary.append(DiaryWriter.draft(i.summary, i.date, i.zone));
                     save();
                 }
                 if (!imported.isEmpty()) loadMonth();

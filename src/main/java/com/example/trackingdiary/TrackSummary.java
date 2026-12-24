@@ -2,6 +2,7 @@ package com.example.trackingdiary;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
 
 /**
@@ -31,6 +32,12 @@ public record TrackSummary(
 
     public boolean hasTime() {
         return start != null;
+    }
+
+    /** 출발한 곳의 시간대. */
+    ZoneId zone() {
+        double[] first = route.get(0).get(0);
+        return TimeZones.at(first[0], first[1]);
     }
 
     public Duration elapsed() {

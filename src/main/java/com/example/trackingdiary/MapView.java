@@ -24,7 +24,6 @@ import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -523,7 +522,7 @@ final class MapView extends JComponent {
         }
         if (highlighted.time() == null || !new Rectangle(0, 0, getWidth(), getHeight()).contains(at)) return;
         // 지점 위에 시각을 적는다. 화면 밖으로 나가면 안쪽으로 밀거나 아래에 적는다.
-        String time = TIME.format(highlighted.time().atZone(ZoneId.systemDefault()));
+        String time = TIME.format(highlighted.time());
         Dimension size = Theme.bubbleSize(g, time);
         int gap = 14;
         int x = (int) Math.max(4, Math.min(getWidth() - size.width - 4, at.getX() - size.width / 2.0));
