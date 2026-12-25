@@ -84,9 +84,6 @@ final class MainFrame extends JFrame {
     private Map<LocalDate, DayRecord> records = new HashMap<>();
     private int loadId;
     private boolean dirty;
-    private File lastFolder;
-    private File lastPhotoFolder;
-    private File lastExcelFolder;
     private BlogDialog blog;
     private Me me;
     private final AvatarView meAvatar = new AvatarView(36, null);
@@ -354,12 +351,11 @@ final class MainFrame extends JFrame {
     }
 
     private void chooseFiles() {
-        JFileChooser chooser = new JFileChooser(lastFolder);
+        JFileChooser chooser = new FolderChooser(store.root(), "gpx");
         chooser.setDialogTitle("GPX 파일 선택");
         chooser.setMultiSelectionEnabled(true);
         chooser.setFileFilter(new FileNameExtensionFilter("GPX 파일 (*.gpx)", "gpx"));
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            lastFolder = chooser.getCurrentDirectory();
             importFiles(Arrays.asList(chooser.getSelectedFiles()));
         }
     }
@@ -586,7 +582,7 @@ final class MainFrame extends JFrame {
     }
 
     private JFileChooser excelChooser(String heading) {
-        JFileChooser chooser = new JFileChooser(lastExcelFolder);
+        JFileChooser chooser = new FolderChooser(store.root(), "excel");
         chooser.setDialogTitle(heading);
         chooser.setFileFilter(new FileNameExtensionFilter("엑셀 파일 (*.xlsx)", "xlsx"));
         return chooser;
@@ -597,7 +593,6 @@ final class MainFrame extends JFrame {
         JFileChooser chooser = excelChooser("엑셀로 내보내기");
         chooser.setSelectedFile(new File(name + ".xlsx"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        lastExcelFolder = chooser.getCurrentDirectory();
         String path = chooser.getSelectedFile().getPath();
         Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(".xlsx") ? path : path + ".xlsx");
         if (Files.exists(file) && !confirm(file.getFileName() + " 파일이 이미 있습니다.\n이 파일의 내용을 지우고 새로 저장할까요?")) return;
@@ -611,7 +606,6 @@ final class MainFrame extends JFrame {
     private void importExcel() {
         JFileChooser chooser = excelChooser("엑셀에서 가져오기");
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION || !save()) return;
-        lastExcelFolder = chooser.getCurrentDirectory();
         Path file = chooser.getSelectedFile().toPath();
         busy("엑셀을 읽는 중…", () -> ExcelDiary.plan(store, file), this::confirmImport);
     }
@@ -689,7 +683,6 @@ final class MainFrame extends JFrame {
     private void undoByExcel() {
         JFileChooser chooser = excelChooser("가져왔던 엑셀 고르기");
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        lastExcelFolder = chooser.getCurrentDirectory();
         Path file = chooser.getSelectedFile().toPath();
         busy("엑셀과 같은 일지를 찾는 중…", () -> ExcelDiary.plan(store, file), plan -> {
             int count = plan.copies().size();
@@ -765,12 +758,9 @@ final class MainFrame extends JFrame {
     }
 
     private void choosePhotos() {
-        JFileChooser chooser = new JFileChooser(lastPhotoFolder);
-        chooser.setDialogTitle("사진 선택");
+        JFileChooser chooser = PhotoChooser.create(store.root(), "photo", "사진 선택");
         chooser.setMultiSelectionEnabled(true);
-        chooser.setFileFilter(new FileNameExtensionFilter("사진 (JPG, PNG, GIF, BMP)", Photos.extensions()));
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            lastPhotoFolder = chooser.getCurrentDirectory();
             importPhotos(Arrays.asList(chooser.getSelectedFiles()));
         }
     }
@@ -1069,7 +1059,7 @@ final class MainFrame extends JFrame {
     }
 
     private void copyVideo(Path video) {
-        JFileChooser chooser = new JFileChooser();
+        JFileChooser chooser = new FolderChooser(store.root(), "video");
         chooser.setDialogTitle("영상 내보내기");
         chooser.setFileFilter(new FileNameExtensionFilter("영상 (*.mp4)", "mp4"));
         chooser.setSelectedFile(new File(selected + " " + video.getFileName()));

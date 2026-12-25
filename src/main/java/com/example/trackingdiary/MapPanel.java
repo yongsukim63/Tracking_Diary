@@ -242,7 +242,7 @@ final class MapPanel extends JPanel {
 
     private void exportRoute() {
         String name = editor.date() + " " + places.get(0).name() + "~" + places.get(places.size() - 1).name();
-        JFileChooser chooser = new JFileChooser();
+        JFileChooser chooser = new FolderChooser(settingsFile.getParent(), "gpx-save");
         chooser.setDialogTitle("GPX 파일로 저장");
         chooser.setFileFilter(new FileNameExtensionFilter("GPX 파일 (*.gpx)", "gpx"));
         chooser.setSelectedFile(new File(name.replaceAll("[\\\\/:*?\"<>|]", "_") + ".gpx"));

@@ -29,7 +29,6 @@ import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 
 /** 경로 영상의 모양을 고르고 만드는 창. */
 final class VideoDialog extends JDialog {
@@ -136,9 +135,7 @@ final class VideoDialog extends JDialog {
     }
 
     private void chooseAvatar() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("프로필 사진 고르기");
-        chooser.setFileFilter(new FileNameExtensionFilter("사진 (JPG, PNG, GIF, BMP)", Photos.extensions()));
+        JFileChooser chooser = PhotoChooser.create(folder, "profile", "프로필 사진 고르기");
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         try {
             me = new Me(me.name(), Me.crop(chooser.getSelectedFile().toPath()));

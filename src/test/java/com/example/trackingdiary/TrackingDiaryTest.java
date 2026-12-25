@@ -415,6 +415,21 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void remembersFolders() throws IOException {
+        Path root = temp.resolve("store"), photos = Files.createDirectories(temp.resolve("내 사진")), excel = Files.createDirectories(temp.resolve("엑셀"));
+        java.io.File home = new FolderChooser(root, "photo").getCurrentDirectory();
+        for (Path folder : List.of(photos, excel)) {
+            FolderChooser chooser = new FolderChooser(root, folder == photos ? "photo" : "excel");
+            chooser.setSelectedFile(folder.resolve("a.jpg").toFile());
+            chooser.approveSelection();
+        }
+        assertEquals(photos.toFile(), new FolderChooser(root, "photo").getCurrentDirectory());
+        assertEquals(excel.toFile(), new FolderChooser(root, "excel").getCurrentDirectory());
+        Files.delete(photos);
+        assertEquals(home, new FolderChooser(root, "photo").getCurrentDirectory(), "없어진 폴더는 쓰지 않는다");
+    }
+
+    @Test
     void keepsRemarkLines() {
         String remark = "무릎 통증\n\nC:\\new 폴더\n공지종류: 야등";
         DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.REMARK, " " + remark.replace("\n", "\r\n") + "\n ");

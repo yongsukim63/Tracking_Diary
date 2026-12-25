@@ -16,7 +16,6 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
-import javax.swing.filechooser.FileNameExtensionFilter;
 
 /** 닉네임과 프로필 사진을 정하는 창. */
 final class MeDialog extends JDialog {
@@ -73,9 +72,7 @@ final class MeDialog extends JDialog {
     }
 
     private void choose() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("프로필 사진 고르기");
-        chooser.setFileFilter(new FileNameExtensionFilter("사진 (JPG, PNG, GIF, BMP)", Photos.extensions()));
+        JFileChooser chooser = PhotoChooser.create(root, "profile", "프로필 사진 고르기");
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         try {
             avatar = Me.crop(chooser.getSelectedFile().toPath());
