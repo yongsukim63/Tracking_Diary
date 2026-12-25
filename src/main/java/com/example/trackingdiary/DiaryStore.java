@@ -58,6 +58,8 @@ public final class DiaryStore {
     private static final String DIARY_FILE = "diary.txt";
     private static final String DIARY_FORM = "diary" + FORM;
     private static final String PLACES_FILE = "places.txt";
+    /** 지운 일지를 옮겨 두는 폴더. */
+    static final String TRASH = "삭제한 일지";
     /** 가져온 GPX와 섞이지 않도록 확장자를 다르게 쓴다. */
     static final String ROUTE_FILE = "places.route";
 
@@ -182,6 +184,40 @@ public final class DiaryStore {
         Files.deleteIfExists(journal == null ? dir(date).resolve(DIARY_FILE) : ownText(journal));
         Files.deleteIfExists(journal == null ? dir(date).resolve(DIARY_FORM) : ownForm(journal));
         deleteIfEmpty(dir(date));
+    }
+
+    /** 일지 하나를 지운다. 글과 입력칸, GPX, 찍어 둔 위치를 저장 폴더의 {@value #TRASH}로 옮긴다. 사진과 영상은 그날의 다른 일지도 쓰므로 남긴다.
+     *  @param journal GPX나 note. 하루 일기면 null
+     *  @return 옮겨 둔 폴더. 지울 것이 없으면 null */
+    Path trashJournal(LocalDate date, Path journal) throws IOException {
+        Path dir = dir(date), owner = diaryOwner(date);
+        List<Path> files = new ArrayList<>();
+        if (journal != null) files.addAll(List.of(journal, ownText(journal), ownForm(journal)));
+        if (journal == null && owner == null) files.addAll(List.of(dir.resolve(PLACES_FILE), dir.resolve(ROUTE_FILE)));
+        if (journal == null ? owner == null : journal.equals(owner)) files.addAll(List.of(dir.resolve(DIARY_FILE), dir.resolve(DIARY_FORM)));
+        files.removeIf(f -> !Files.exists(f));
+        if (files.isEmpty()) return null;
+
+        Path trash = root.resolve(TRASH).resolve(date.toString());
+        for (int i = 2; Files.exists(trash); i++) trash = trash.resolveSibling(date + " (" + i + ")");
+        Files.createDirectories(trash);
+        List<Path> moved = new ArrayList<>();
+        try {
+            for (Path file : files) {
+                Files.move(file, trash.resolve(file.getFileName()));
+                moved.add(file);
+            }
+        } catch (IOException e) { // 일부만 지워지지 않게 되돌린다.
+            for (Path file : moved) Files.move(trash.resolve(file.getFileName()), file);
+            deleteIfEmpty(trash);
+            throw e;
+        }
+        if (journal != null) cache.remove(journal);
+        // 따로 있던 하루 일기가, 남은 경로의 일지로 바뀌지 않게 한다.
+        Path adopted = journal == null || journal.equals(owner) || owner != null ? null : diaryOwner(date);
+        if (adopted != null) Files.createFile(ownText(adopted));
+        deleteIfEmpty(dir);
+        return trash;
     }
 
     /** 기록이 있는 날짜를 이른 순서로 늘어놓는다. */

@@ -36,7 +36,8 @@ import javax.swing.text.JTextComponent;
 final class FormPanel extends JPanel {
     private final Map<Field, JTextComponent> texts = new EnumMap<>(Field.class);
     /** 계산해 보여 주기만 하는 칸. */
-    private final JTextField noticeScore = new JTextField(), hikeScore = new JTextField();
+    private final JTextField noticeScore = new JTextField(), hikeScore = new JTextField(),
+            noticeTotal = new JTextField(), hikeTotal = new JTextField();
     private final JComboBox<String> shoes = new JComboBox<>();
     /** 소속, 공지, 공지종류를 마지막으로 맞춘 운동명. */
     private DiaryForm named = DiaryForm.EMPTY;
@@ -76,9 +77,11 @@ final class FormPanel extends JPanel {
         choice(Field.NOTICE, DiaryForm.NOTICES, 8, 2);
         choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 9, 0);
         choice(Field.FEATURE, DiaryForm.FEATURES, 9, 2);
-        score("공지점수", noticeScore, 0, "이 일지까지 쌓인 행산 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
-        score("산행점수", hikeScore, 2, "이 일지까지 쌓인 행산 산행점수입니다. 행산 산행 1점, 해외원정 2점(2024년부터), 정기산행은 1점 추가");
-        remark(11);
+        score("공지점수", noticeScore, 10, 0, "이번 산행의 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
+        score("산행점수", hikeScore, 10, 2, "이번 산행의 산행점수입니다. 행산 산행 1점, 해외원정 2점(2024년부터), 정기산행은 1점 추가");
+        score("총공지점수", noticeTotal, 11, 0, "이 일지까지 쌓인 행산 공지점수입니다");
+        score("총산행점수", hikeTotal, 11, 2, "이 일지까지 쌓인 행산 산행점수입니다");
+        remark(12);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 적으면 따라 채워지고, 여기서 고르면 운동명에도 들어갑니다");
         }
@@ -89,24 +92,23 @@ final class FormPanel extends JPanel {
                 GridBagConstraints.HORIZONTAL, new Insets(2, column == 0 ? 0 : 6, 2, 0), 0, 0);
     }
 
-    private void score(String name, JTextField output, int column, String help) {
+    private void score(String name, JTextField output, int row, int column, String help) {
         output.setEditable(false);
         output.setFocusable(false);
         output.setDropTarget(null);
         output.setToolTipText(help);
-        place(name, output, 10, column, 1);
+        place(name, output, row, column, 1);
     }
 
-    /** 이 일지까지 쌓인 점수와 이 일지의 점수를 보여 준다. 아직 세지 못했으면 비운다.
+    /** 이 일지의 점수와 이 일지까지 쌓인 점수를 보여 준다. 쌓인 점수는 아직 세지 못했으면 비운다.
      *  @param before 앞의 일지까지 쌓인 공지점수와 산행점수. 모르면 null */
     void showScores(LocalDate date, int[] before) {
         DiaryForm form = form();
-        noticeScore.setText(before == null ? "" : score(before[0], form.noticeScore()));
-        hikeScore.setText(before == null ? "" : score(before[1], form.hikeScore(date)));
-    }
-
-    private static String score(int before, int own) {
-        return before + own + (own == 0 ? "" : " (+" + own + ")");
+        int notice = form.noticeScore(), hike = form.hikeScore(date);
+        noticeScore.setText(String.valueOf(notice));
+        hikeScore.setText(String.valueOf(hike));
+        noticeTotal.setText(before == null ? "" : String.valueOf(before[0] + notice));
+        hikeTotal.setText(before == null ? "" : String.valueOf(before[1] + hike));
     }
 
     private void place(Field field, JComponent input, int row, int column, int width) {

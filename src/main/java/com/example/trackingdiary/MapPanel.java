@@ -62,7 +62,10 @@ final class MapPanel extends JPanel {
     private final Path settingsFile;
     private final JButton mapButton;
     private final JPanel credits = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+    /** 지금 보는 지도. 기록을 보는 지도와 위치를 찍는 지도는 따로 기억한다. */
     private MapSettings settings;
+    private MapSettings viewing, placing;
+    private final Path placesFile;
     private final JLabel title = new JLabel();
     /** {@link #themesOf} 지도 가까이에서 찾은 테마. */
     private List<ThemeFile> themes = List.of();
@@ -86,7 +89,9 @@ final class MapPanel extends JPanel {
         super(new BorderLayout());
         this.me = me;
         settingsFile = folder.resolve("map.properties");
-        settings = MapSettings.load(settingsFile);
+        placesFile = folder.resolve("map-places.properties");
+        settings = viewing = MapSettings.load(settingsFile);
+        placing = MapSettings.load(placesFile, MapSettings.PLACES);
         tiles = new TileSource(folder.resolve("map-cache"));
         map = new MapView(tiles, settings, this::highlight, onOpenPhoto);
         mapButton = button("", "볼 지도 고르기", () -> {});
@@ -144,6 +149,8 @@ final class MapPanel extends JPanel {
         this.route = route;
         this.places = places;
         this.editor = editor;
+        if (placing.offline() == null) placing = new MapSettings(placing.base(), placing.contours(), placing.hillshade(), viewing.offline());
+        use(editor == null ? viewing : placing);
         routing = false;
         updateHeader();
         List<TrackPath> all = allTracks();
@@ -170,8 +177,9 @@ final class MapPanel extends JPanel {
         return tiles;
     }
 
+    /** 기록을 보는 지도. */
     MapSettings settings() {
-        return settings;
+        return viewing;
     }
 
     private List<TrackPath> allTracks() {
@@ -348,7 +356,9 @@ final class MapPanel extends JPanel {
     private void showMenu(JButton anchor) {
         JPopupMenu menu = new JPopupMenu();
         ButtonGroup group = new ButtonGroup();
-        for (MapSource source : MapSource.BASES) {
+        List<MapSource> sources = new ArrayList<>(MapSource.BASES);
+        if (editor != null) sources.add(0, MapSource.OSM_STANDARD);
+        for (MapSource source : sources) {
             JMenuItem item = new JRadioButtonMenuItem(source.label + " — " + source.description, source == settings.base());
             group.add(item);
             addItem(menu, item, () -> change(settings.withBase(source)));
@@ -494,14 +504,21 @@ final class MapPanel extends JPanel {
     }
 
     private void change(MapSettings next) {
-        settings = next;
-        map.setSettings(next);
-        showSource();
+        if (editor == null) viewing = next;
+        else placing = next;
+        use(next);
         try {
-            next.save(settingsFile);
+            next.save(editor == null ? settingsFile : placesFile);
         } catch (IOException e) {
             // 저장하지 못하면 다음 실행 때 이전 지도로 열릴 뿐이다.
         }
+    }
+
+    private void use(MapSettings next) {
+        if (next.equals(settings)) return;
+        settings = next;
+        map.setSettings(next);
+        showSource();
     }
 
     /** 버튼 이름과 이용 조건에 따른 출처 표시를 고른 지도에 맞춘다. */

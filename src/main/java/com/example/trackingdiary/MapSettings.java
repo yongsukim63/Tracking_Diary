@@ -14,6 +14,8 @@ import java.util.Properties;
  */
 record MapSettings(MapSource base, boolean contours, boolean hillshade, OfflineMap.Choice offline) {
     static final MapSettings DEFAULT = new MapSettings(MapSource.OPENFREEMAP, true, false);
+    /** 위치를 찍는 지도의 기본값. */
+    static final MapSettings PLACES = new MapSettings(MapSource.OSM_STANDARD, true, false);
 
     MapSettings(MapSource base, boolean contours, boolean hillshade) {
         this(base, contours, hillshade, null);
@@ -45,6 +47,11 @@ record MapSettings(MapSource base, boolean contours, boolean hillshade, OfflineM
     }
 
     static MapSettings load(Path file) {
+        return load(file, DEFAULT);
+    }
+
+    /** @param fallback 저장한 적이 없을 때의 지도. 이 지도는 목록에 없어도 바탕이 될 수 있다. */
+    static MapSettings load(Path file, MapSettings fallback) {
         Properties p = new Properties();
         try (Reader in = Files.newBufferedReader(file)) {
             p.load(in);
@@ -52,12 +59,12 @@ record MapSettings(MapSource base, boolean contours, boolean hillshade, OfflineM
             String map = p.getProperty("mapsforge.map"), theme = p.getProperty("mapsforge.theme");
             OfflineMap.Choice offline = map == null ? null : new OfflineMap.Choice(Path.of(map),
                     theme == null ? null : Path.of(theme), p.getProperty("mapsforge.style"));
-            boolean usable = base == MapSource.MAPSFORGE ? offline != null : MapSource.BASES.contains(base);
-            if (!usable) return DEFAULT;
+            boolean usable = base == MapSource.MAPSFORGE ? offline != null : base == fallback.base || MapSource.BASES.contains(base);
+            if (!usable) return fallback;
             return new MapSettings(base, Boolean.parseBoolean(p.getProperty("contours")),
                     Boolean.parseBoolean(p.getProperty("hillshade")), offline);
         } catch (IOException | IllegalArgumentException e) {
-            return DEFAULT; // 아직 저장한 적이 없거나 알 수 없는 값
+            return fallback; // 아직 저장한 적이 없거나 알 수 없는 값
         }
     }
 

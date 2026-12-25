@@ -71,7 +71,7 @@ final class MainFrame extends JFrame {
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
     private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack, this::exportTrack,
             this::matchTime, this::joinTrack, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes,
-            this::openBlog, new DiaryPanel.VideoActions(this::makeDiaryVideo, this::chooseVideos, this::playVideo, this::copyVideo, this::removeVideo));
+            this::openBlog, this::removeJournal, new DiaryPanel.VideoActions(this::makeDiaryVideo, this::chooseVideos, this::playVideo, this::copyVideo, this::removeVideo));
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final MapPanel map;
@@ -1558,6 +1558,33 @@ final class MainFrame extends JFrame {
             store.removeTrack(removed.file());
             select(selected);
             loadMonth();
+        } catch (IOException e) {
+            diary.setStatus("삭제하지 못했습니다: " + e.getMessage());
+        }
+    }
+
+    /** 고른 일지를 통째로 지운다. */
+    private void removeJournal() {
+        if (!save()) return; // 방금 고친 글도 옮겨 둔 일지에 남긴다.
+        try {
+            boolean loose = track == null || DiaryStore.isNote(track);
+            if (track == null && store.places(selected).isEmpty()
+                    && store.journals(selected, form -> true).stream().noneMatch(j -> j.file() == null)) {
+                diary.setStatus("지울 일지가 없습니다.");
+                return;
+            }
+            String name = store.readForm(selected, track).get(DiaryForm.Field.NAME);
+            if (name.isBlank()) name = loose ? "하루 일기" : DiaryStore.Track.fileName(track);
+            if (!confirm(selected + " '" + name + "' 일지를 삭제할까요?\n글과 입력칸" + (!loose ? ", GPX 기록이" : track == null && !store.places(selected).isEmpty() ? ", 찍어 둔 위치가" : "이")
+                    + " 함께 지워지고, 그날의 사진과 영상은 남습니다.\n지운 일지는 저장 폴더의 '" + DiaryStore.TRASH + "'에 옮겨 둡니다.")) return;
+            store.trashJournal(selected, track);
+            List<Path> files = store.trackFiles(selected), notes = store.notes(selected);
+            boolean onlyNotes = files.isEmpty() && !notes.isEmpty() && store.readText(selected).isBlank() && store.readForm(selected, null).isEmpty();
+            chosen = onlyNotes;
+            records.remove(selected); // 다시 읽는 동안 지운 일지가 보이지 않게 한다.
+            open(selected, onlyNotes ? notes.get(0) : firstTrack(selected, files));
+            loadMonth();
+            diary.setStatus("일지를 삭제했습니다.");
         } catch (IOException e) {
             diary.setStatus("삭제하지 못했습니다: " + e.getMessage());
         }

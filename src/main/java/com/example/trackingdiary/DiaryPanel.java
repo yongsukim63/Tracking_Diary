@@ -91,7 +91,7 @@ final class DiaryPanel extends JPanel {
     /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
     DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove, Consumer<DiaryStore.Track> onExport,
                Consumer<DiaryStore.Track> onMatchTime, Consumer<DiaryStore.Track> onJoin, Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
-               Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes, Runnable onBlog,
+               Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes, Runnable onBlog, Runnable onDelete,
                VideoActions videoActions) {
         super(new BorderLayout(0, 8));
         form = new FormPanel(field -> {
@@ -204,7 +204,12 @@ final class DiaryPanel extends JPanel {
         JPanel headingButtons = new JPanel(new BorderLayout(6, 0));
         headingButtons.setOpaque(false);
         headingButtons.add(templateButton, BorderLayout.CENTER);
-        headingButtons.add(blogButton, BorderLayout.EAST);
+        JButton deleteButton = trackButton("일지 삭제", "고른 일지를 지웁니다. 사진과 영상은 남습니다", onDelete);
+        JPanel common = new JPanel(new BorderLayout(6, 0));
+        common.setOpaque(false);
+        common.add(blogButton, BorderLayout.CENTER);
+        common.add(deleteButton, BorderLayout.EAST);
+        headingButtons.add(common, BorderLayout.EAST);
         headingRow.add(headingButtons, BorderLayout.EAST);
         choice.add(headingRow, BorderLayout.NORTH);
         choice.add(tabs, BorderLayout.CENTER);

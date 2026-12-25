@@ -16,6 +16,10 @@ enum MapSource {
     OSM_US("OpenStreetMap US", "비상업적 소량 사용만 무료",
             "https://tiles.openstreetmap.us/vector/openmaptiles/{z}/{x}/{y}.mvt", false, false, 14,
             List.of(new Credit("OpenStreetMap US", "https://tiles.openstreetmap.us"), Credit.OPENMAPTILES, Credit.OSM)),
+    /** 위치를 찍는 지도에서만 쓴다. 화면에 보이는 만큼만 받아야 하고, 한꺼번에 받는 것(영상 만들기)은 금지되어 있다. https://operations.osmfoundation.org/policies/tiles/ */
+    OSM_STANDARD("OpenStreetMap 표준", "BRouter 웹의 기본 지도",
+            "https://tile.openstreetmap.org/{z}/{x}/{y}.png", false, false, 19,
+            List.of(Credit.OSM)),
     OPENTOPOMAP("OpenTopoMap", "등고선과 음영이 그려진 등산용 지형도",
             "https://a.tile.opentopomap.org/{z}/{x}/{y}.png", false, false, 17,
             List.of(Credit.OSM, new Credit("SRTM", "https://www.earthdata.nasa.gov/data/instruments/srtm"),
@@ -65,7 +69,7 @@ enum MapSource {
 
     /** 글자와 등고선까지 다 그려진 그림인지. */
     boolean raster() {
-        return this == OPENTOPOMAP || this == SATELLITE || this == MAPSFORGE || this == ELEVATION;
+        return this == OSM_STANDARD || this == OPENTOPOMAP || this == SATELLITE || this == MAPSFORGE || this == ELEVATION;
     }
 
     MapSource(String label, String description, String url, boolean indexed, boolean shortbread, int maxZoom,

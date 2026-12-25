@@ -1105,6 +1105,10 @@ class TrackingDiaryTest {
         assertEquals(chosen, MapSettings.load(file));
         MapSettings topo = new MapSettings(MapSource.OPENTOPOMAP, true, true);
         assertFalse(topo.showsContours() || topo.showsHillshade(), "이미 그려져 있어 겹치지 않는다");
+        MapSettings standard = new MapSettings(MapSource.OSM_STANDARD, false, false);
+        standard.save(file);
+        assertEquals(standard, MapSettings.load(file, MapSettings.PLACES));
+        assertEquals(MapSettings.DEFAULT, MapSettings.load(file), "위치를 찍는 지도에서만 쓴다");
         Files.writeString(file, "map=CONTOURS");
         assertEquals(MapSettings.DEFAULT, MapSettings.load(file), "겹치는 지도는 바탕이 될 수 없다");
     }
@@ -1278,5 +1282,49 @@ class TrackingDiaryTest {
     void yearsReachFromFirstToLastJournal() {
         assertEquals(List.of(2023, 2024, 2025, 2026), MonthButton.years(List.of(LocalDate.of(2025, 1, 1), LocalDate.of(2023, 5, 1)), 2024, 2026));
         assertEquals(List.of(2026, 2027), MonthButton.years(List.of(), 2027, 2026));
+    }
+
+    @Test
+    void showsOwnAndTotalScores() {
+        FormPanel panel = new FormPanel(field -> {}, () -> {});
+        panel.show(DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 공지 해외원정 후지산"), List.of(), true);
+        LocalDate date = LocalDate.of(2026, 5, 9);
+        panel.showScores(date, null);
+        assertEquals(List.of("2", "2", "", ""), scores(panel), "총점수를 세기 전에도 이번 점수는 나온다");
+        panel.showScores(date, new int[] {10, 20});
+        assertEquals(List.of("2", "2", "12", "22"), scores(panel));
+    }
+
+    private static List<String> scores(FormPanel panel) {
+        return java.util.stream.Stream.of("공지점수", "산행점수", "총공지점수", "총산행점수").map(name -> java.util.Arrays.stream(panel.getComponents())
+                .filter(c -> c instanceof javax.swing.JTextField && name.equals(c.getAccessibleContext().getAccessibleName()))
+                .map(c -> ((javax.swing.JTextField) c).getText()).findFirst().orElseThrow()).toList();
+    }
+
+    @Test
+    void trashesOneJournalAndKeepsTheRest(@TempDir Path root) throws IOException {
+        DiaryStore store = new DiaryStore(root);
+        LocalDate date = LocalDate.of(2026, 5, 9);
+        Path day = Files.createDirectories(root.resolve(date.toString()));
+        for (String name : List.of("a.gpx", "b.gpx", "정상.jpg")) Files.writeString(day.resolve(name), name);
+        Files.writeString(day.resolve("a.gpx.txt"), "가");
+        Files.writeString(day.resolve("diary.txt"), "하루");
+        Files.writeString(day.resolve("note-2.txt"), "둘째");
+
+        store.trashJournal(date, day.resolve("note-2"));
+        Path trash = store.trashJournal(date, day.resolve("a.gpx"));
+        assertEquals("가", Files.readString(trash.resolve("a.gpx.txt")));
+        assertTrue(Files.exists(trash.resolve("a.gpx")));
+        assertTrue(store.notes(date).isEmpty());
+        assertEquals("하루", store.readText(date), "하루 일기는 남은 경로의 일지로 바뀌지 않는다");
+        assertEquals("", store.readText(date, day.resolve("b.gpx")));
+
+        store.trashJournal(date, null);
+        store.trashJournal(date, day.resolve("b.gpx"));
+        assertNull(store.trashJournal(date, null), "지울 것이 없다");
+        try (var left = Files.list(day)) {
+            assertEquals(List.of("정상.jpg"), left.map(p -> p.getFileName().toString()).toList(), "사진은 남는다");
+        }
+        assertEquals(List.of(date), store.dates(), "옮겨 둔 일지는 날짜로 세지 않는다");
     }
 }
