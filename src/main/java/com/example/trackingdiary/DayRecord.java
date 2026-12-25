@@ -12,9 +12,10 @@ import java.util.Objects;
  * @param places 하루 일기에 찍어 둔 위치
  * @param route  그 위치를 길로 이은 경로. 없으면 null
  * @param form   하루 일기의 입력칸
+ * @param notes  GPX 없이 쓴 일지 가운데 하루 일기 다음의 것들
  */
 record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, List<TrackPath.Place> places,
-                 DiaryStore.Track route, DiaryForm form) {
+                 DiaryStore.Track route, DiaryForm form, List<DiaryStore.Track> notes) {
     static final DayRecord EMPTY = new DayRecord("", List.of(), List.of());
 
     DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos) {
@@ -24,6 +25,11 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
     DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, List<TrackPath.Place> places,
               DiaryStore.Track route) {
         this(text, tracks, photos, places, route, DiaryForm.EMPTY);
+    }
+
+    DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, List<TrackPath.Place> places,
+              DiaryStore.Track route, DiaryForm form) {
+        this(text, tracks, photos, places, route, form, List.of());
     }
 
     /** 가져온 경로와 위치를 이은 경로. */
@@ -42,6 +48,11 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
     double distanceM() {
         double total = tracks.stream().map(DiaryStore.Track::summary).filter(Objects::nonNull)
                 .mapToDouble(TrackSummary::distanceM).sum();
+        for (DiaryStore.Track note : notes) {
+            double meters = note.form().number(DiaryForm.Field.DISTANCE) * 1000;
+            if (Double.isNaN(meters)) meters = DiaryWriter.writtenDistanceM(note.text());
+            if (!Double.isNaN(meters)) total += meters;
+        }
         double written = form.number(DiaryForm.Field.DISTANCE) * 1000;
         // 예전에 여러 GPX의 초안을 모아 쓴 글이면 이미 더한 거리이므로 세지 않는다.
         if (Double.isNaN(written) && (route != null || tracks.isEmpty())) written = DiaryWriter.writtenDistanceM(text);
@@ -51,14 +62,17 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
 
     /** 일지 하나만 바꾼 기록. track이 null이면 하루 일기를 바꾼다. */
     DayRecord withDiary(Path track, String newText, DiaryForm newForm) {
-        if (track == null) return new DayRecord(newText, tracks, photos, places, route, newForm);
-        return new DayRecord(text, tracks.stream()
-                .map(t -> t.file().equals(track) ? new DiaryStore.Track(t.file(), t.summary(), newText, newForm) : t)
-                .toList(), photos, places, route, form);
+        if (track == null) return new DayRecord(newText, tracks, photos, places, route, newForm, notes);
+        return new DayRecord(text, replace(tracks, track, newText, newForm), photos, places, route, form,
+                replace(notes, track, newText, newForm));
+    }
+
+    private static List<DiaryStore.Track> replace(List<DiaryStore.Track> diaries, Path file, String newText, DiaryForm newForm) {
+        return diaries.stream().map(t -> t.file().equals(file) ? new DiaryStore.Track(t.file(), t.summary(), newText, newForm) : t).toList();
     }
 
     DayRecord withPlaces(List<TrackPath.Place> newPlaces, DiaryStore.Track newRoute) {
-        return new DayRecord(text, tracks, photos, newPlaces, newRoute, form);
+        return new DayRecord(text, tracks, photos, newPlaces, newRoute, form, notes);
     }
 
     /** 달력 칸에 보여 줄 제목. 일지가 여럿이면 첫 제목 뒤에 나머지 수를 붙인다. */
@@ -66,12 +80,13 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
         List<String> titles = new ArrayList<>();
         for (DiaryStore.Track track : tracks) titles.add(headline(track.text(), track.form()));
         titles.add(headline(text, form));
+        for (DiaryStore.Track note : notes) titles.add(headline(note.text(), note.form()));
         titles.removeIf(String::isEmpty);
         if (titles.isEmpty()) return places.isEmpty() ? "" : places.get(0).name();
         return titles.get(0) + (titles.size() > 1 ? " 외 " + (titles.size() - 1) + "개" : "");
     }
 
-    /** 훈련명, 산행지, 장소, 일기 첫 줄 가운데 먼저 있는 것. */
+    /** 운동명, 산행지, 장소, 일기 첫 줄 가운데 먼저 있는 것. */
     private static String headline(String text, DiaryForm form) {
         if (!form.get(DiaryForm.Field.NAME).isEmpty()) return form.get(DiaryForm.Field.NAME);
         for (String line : text.lines().toList()) {

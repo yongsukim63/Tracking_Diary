@@ -13,6 +13,8 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -191,8 +193,12 @@ class TrackingDiaryTest {
                 {"천지 야등 관악산", "천지", "비공지", "야등"}};
         for (String[] row : rows) {
             DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, row[0]);
-            assertEquals(List.of(row[1], row[2], row[3]), List.of(form.club(), form.notice(), form.noticeKind()), row[0]);
+            assertEquals(List.of(row[1], row[2], row[3]), List.of(form.shown(DiaryForm.Field.CLUB),
+                    form.shown(DiaryForm.Field.NOTICE), form.shown(DiaryForm.Field.NOTICE_KIND)), row[0]);
+            assertEquals(form, form.with(DiaryForm.Field.CLUB, row[1]).withoutDerived());
         }
+        DiaryForm edited = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 공지 도구야").with(DiaryForm.Field.NOTICE_KIND, "야등");
+        assertEquals("야등", edited.withoutDerived().shown(DiaryForm.Field.NOTICE_KIND), "직접 고친 값은 남는다");
     }
 
     @Test
@@ -242,6 +248,178 @@ class TrackingDiaryTest {
         store.removeTrack(a);
         assertEquals("1.5", store.readForm(day, null).get(DiaryForm.Field.DISTANCE));
         assertTrue(store.readText(day).contains("거리(km): 8.5"), "칸이 겹치면 글로 남긴다");
+    }
+
+    @Test
+    void putsTrackIntoJournalAndMovesItToTheTrackDate() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate wrong = LocalDate.of(2024, 5, 1), right = LocalDate.of(2024, 5, 3);
+        DiaryForm mine = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "북한산");
+        DiaryForm other = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "원래 있던 일지");
+        store.addJournal(wrong, "내 글", mine);
+        store.addJournal(right, "남의 글", other);
+        store.writePlaces(wrong, List.of(new TrackPath.Place("하루재", 37.66, 127)));
+        Path gpx = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
+
+        Path file = store.attachTrack(wrong, null, right, gpx, GpxAnalyzer.analyze(gpx));
+        assertEquals("내 글", store.readText(right, file));
+        assertEquals(mine, store.readForm(right, file));
+        assertEquals("남의 글", store.readText(right), "옮긴 날짜에 있던 일지는 그대로다");
+        assertEquals(other, store.readForm(right, null));
+        assertEquals("하루재", store.places(right).get(0).name());
+        assertEquals(List.of(right), store.dates(), "비운 날짜는 남지 않는다");
+
+        assertNull(store.attachTrack(right, null, right, gpx, GpxAnalyzer.analyze(gpx)), "이미 있는 GPX는 넣지 않는다");
+        assertEquals("남의 글", store.readText(right));
+
+        Path moved = store.attachTrack(right, file, wrong, file, GpxAnalyzer.analyze(file));
+        assertEquals("내 글", store.readText(wrong, moved));
+        assertEquals(List.of(), store.trackFiles(right));
+        store.addJournal(wrong, "둘째", other);
+        store.addJournal(wrong, "셋째", mine);
+        Path note = store.notes(wrong).get(0);
+        gpx("<trk><trkseg>" + pt(38, "1", "") + "</trkseg></trk>");
+        Path second = store.attachTrack(wrong, note, wrong, gpx, GpxAnalyzer.analyze(gpx));
+        assertEquals("셋째", store.readText(wrong, second));
+        assertEquals("둘째", store.readText(wrong));
+        assertEquals("내 글", store.readText(wrong, moved));
+        assertEquals(List.of(), store.notes(wrong));
+        assertEquals("▶ 산 행 일 : 2024.05.03.(금)\n끝", DiaryWriter.withDate("▶ 산 행 일 : 2024.5.1.\n끝", right));
+    }
+
+    @Test
+    void mergesShoes() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        ShoeStore shoes = new ShoeStore(store.root());
+        LocalDate day = LocalDate.of(2024, 5, 1);
+        DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "북한산").with(DiaryForm.Field.DISTANCE, "5");
+        store.addJournal(day, "▶ 신 발 : 레져타임 RT2\n▶ 후 기", form.with(DiaryForm.Field.SHOES, "레져타임 RT2"));
+        store.addJournal(day, "▶ 신 발 : 레져타임 RT2 (새 끈)", form.with(DiaryForm.Field.NAME, "관악산").with(DiaryForm.Field.SHOES, "레져타임 RT2"));
+        store.addJournal(day.plusDays(1), "", form.with(DiaryForm.Field.SHOES, "레저타임 RT2"));
+        store.addJournal(day.plusDays(2), "", form.with(DiaryForm.Field.SHOES, "K2"));
+        Path old = temp.resolve("old.xlsx");
+        ExcelDiary.write(store, d -> true, old);
+        ShoeStore.Shoe k2 = new ShoeStore.Shoe("K2", "", true, "");
+        shoes.save(List.of(new ShoeStore.Shoe("레져타임 RT2", "2024-01-01", true, "밑창"), k2,
+                new ShoeStore.Shoe("레저타임 RT2", "", false, "")));
+
+        assertEquals(2, shoes.merge(List.of("레져타임 RT2", "레저타임 RT2"), "레저타임 RT2"));
+        assertEquals(new ShoeStore.Usage(15, 3), shoes.usage().get("레저타임 RT2"));
+        assertEquals(Set.of("레저타임 RT2", "K2"), shoes.usage().keySet());
+        assertEquals(List.of(k2, new ShoeStore.Shoe("레저타임 RT2", "2024-01-01", true, "밑창")), shoes.load());
+        assertEquals("▶ 신 발 : 레저타임 RT2\n▶ 후 기", store.readText(day));
+        assertEquals("▶ 신 발 : 레져타임 RT2 (새 끈)", store.noteTracks(day).get(0).text(), "덧붙인 말이 있는 줄은 그대로 둔다");
+
+        assertEquals("▶ 신 발 : \u200B나 \n끝", ShoeStore.rename("▶ 신 발 : \u200B가 \n끝", "가", "나"));
+        ExcelDiary.Plan again = ExcelDiary.plan(store, old);
+        assertEquals(4, again.same(), "예전 이름이 적힌 엑셀을 다시 가져와도 나뉘지 않는다");
+        shoes.merge(List.of("레저타임 RT2", "K2"), "K2");
+        assertEquals(Map.of("레져타임 RT2", "K2", "레저타임 RT2", "K2"), shoes.merged());
+        shoes.forgetMerged("레져타임 RT2");
+        assertEquals(Map.of("레저타임 RT2", "K2"), shoes.merged());
+    }
+
+    @Test
+    void readsFormSavedWithOldLabel() {
+        assertEquals("북한산", DiaryForm.read("훈련명: 북한산\n").get(DiaryForm.Field.NAME));
+        assertTrue(DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "북한산").write().startsWith("운동명: "));
+    }
+
+    @Test
+    void exportsAndImportsExcel() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2024, 1, 4);
+        DiaryForm first = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "(행산) 공지 해외 2일차").with(DiaryForm.Field.START, "07:18")
+                .with(DiaryForm.Field.END, "13:04:30").with(DiaryForm.Field.DISTANCE, "4.6").with(DiaryForm.Field.WEIGHT, "약 70")
+                .with(DiaryForm.Field.NOTICE_KIND, "야등").with(DiaryForm.Field.HEART, "132");
+        DiaryForm second = first.with(DiaryForm.Field.NAME, "2일차 - 2").with(DiaryForm.Field.START, "14:12");
+        String text = "▶ 신 발 : 잠발란 <A&B>\n\n_x000D_ \"인용\"";
+        store.addJournal(day, text, first);
+        store.addJournal(day, "", second);
+        assertEquals(2, store.journals(day).size());
+        Path file = temp.resolve("일지.xlsx");
+        assertEquals(new ExcelDiary.Exported(2, 0), ExcelDiary.write(store, d -> true, file));
+        assertEquals(0, ExcelDiary.write(store, d -> d.getYear() == 2025, temp.resolve("b.xlsx")).count());
+
+        ExcelDiary.Plan again = ExcelDiary.plan(store, file);
+        assertEquals(List.of(0, 1, 1), List.of(again.added().size(), again.changed().size(), again.same()),
+                "글에만 있던 신발이 칸에 채워지는 줄만 다르다");
+        DiaryStore other = new DiaryStore(temp.resolve("other"));
+        ExcelDiary.Plan plan = ExcelDiary.plan(other, file);
+        assertEquals(day, ExcelDiary.apply(other, plan, false));
+        assertEquals(text, other.readText(day));
+        assertEquals(first.with(DiaryForm.Field.SHOES, "잠발란 <A&B>"), other.readForm(day, null));
+        assertEquals(second, other.readForm(day, other.notes(day).get(0)));
+        assertEquals(2, ExcelDiary.plan(other, file).same(), "다시 가져와도 겹치지 않는다");
+
+        other.writeForm(day, null, first.with(DiaryForm.Field.DISTANCE, "5").with(DiaryForm.Field.WEATHER, "맑음"));
+        ExcelDiary.Plan changed = ExcelDiary.plan(other, file);
+        assertEquals(1, changed.changed().size());
+        ExcelDiary.apply(other, changed, false);
+        assertEquals("5", other.readForm(day, null).get(DiaryForm.Field.DISTANCE), "묻지 않고 바꾸지 않는다");
+        ExcelDiary.apply(other, changed, true);
+        assertEquals("4.6", other.readForm(day, null).get(DiaryForm.Field.DISTANCE));
+        assertEquals("맑음", other.readForm(day, null).get(DiaryForm.Field.WEATHER), "엑셀의 빈칸은 지우지 않는다");
+
+        other.writeForm(day, other.notes(day).get(0), DiaryForm.EMPTY);
+        assertEquals(List.of(), other.notes(day), "비운 일지는 사라진다");
+        assertThrows(IOException.class, () -> ExcelDiary.plan(other, Files.writeString(temp.resolve("c.xlsx"), "hello")));
+        assertThrows(IOException.class, () -> {
+            ExcelFile.write(temp.resolve("d.xlsx"), "표", new int[] {9}, List.of(List.of(ExcelFile.Cell.text("이름"))));
+            ExcelDiary.plan(other, temp.resolve("d.xlsx"));
+        });
+    }
+
+    @Test
+    void keepsSeveralDiariesApartFromLaterTrack() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        store.addJournal(day, "하나", DiaryForm.EMPTY);
+        store.addJournal(day, "둘", DiaryForm.EMPTY);
+        Path file = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
+        Path track = store.addTrack(day, file, GpxAnalyzer.analyze(file));
+        assertEquals("", store.readText(day, track));
+        assertEquals("하나", store.readText(day));
+
+        LocalDate next = day.plusDays(1);
+        store.writeText(next, "먼저 쓴 글");
+        track = store.addTrack(next, file, GpxAnalyzer.analyze(file));
+        store.addJournal(next, "엑셀 글", DiaryForm.EMPTY);
+        assertEquals("먼저 쓴 글", store.readText(next, track), "경로가 이어받은 글을 덮어쓰지 않는다");
+        assertEquals("엑셀 글", store.readText(next));
+    }
+
+    @Test
+    void groupsStatisticsByDayWeekAndMonth() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.TYPE, "등산").with(DiaryForm.Field.DISTANCE, "10")
+                .with(DiaryForm.Field.START, "22:00").with(DiaryForm.Field.END, "01:30");
+        LocalDate saturday = LocalDate.of(2026, 1, 31), sunday = LocalDate.of(2026, 2, 1);
+        store.addJournal(saturday, "", form);
+        store.addJournal(saturday, "", form.with(DiaryForm.Field.DISTANCE, "2.5"));
+        store.addJournal(sunday, "", form);
+        store.addJournal(sunday, "운동하지 않은 날의 글", DiaryForm.EMPTY);
+        Path file = gpx("<trk><trkseg>" + pt(37, "1", "2026-02-02T01:00:00Z") + pt(37.01, "1", "2026-02-02T01:30:00Z") + "</trkseg></trk>");
+        store.addTrack(sunday.plusDays(1), file, GpxAnalyzer.analyze(file));
+        List<Stats.Entry> entries = Stats.read(store);
+        assertEquals(4, entries.size());
+
+        List<Stats.Bucket> days = Stats.group(entries, saturday.minusDays(1), sunday.plusDays(1), Stats.Unit.DAY);
+        assertEquals(List.of(0, 2, 1, 1), days.stream().map(Stats.Bucket::count).toList(), "쉬는 날도 0으로 들어간다");
+        assertEquals(12.5, days.get(1).km(), 1e-9);
+        assertEquals(Duration.ofHours(7), days.get(1).time(), "자정을 넘긴 시간");
+        assertEquals(1.11, days.get(3).km(), 0.01);
+        assertEquals(Duration.ofMinutes(30), days.get(3).time());
+
+        List<Stats.Bucket> weeks = Stats.group(entries, LocalDate.of(2026, 1, 28), sunday, Stats.Unit.WEEK);
+        assertEquals(List.of(2, 1), weeks.stream().map(Stats.Bucket::count).toList(), "일요일에 새 주가 시작된다");
+        assertEquals(LocalDate.of(2026, 1, 28), weeks.get(0).from());
+        List<Stats.Bucket> months = Stats.group(entries, LocalDate.of(2025, 12, 15), LocalDate.of(2026, 2, 28), Stats.Unit.MONTH);
+        assertEquals(List.of(0, 2, 2), months.stream().map(Stats.Bucket::count).toList());
+
+        assertEquals(20, Stats.step(87, false));
+        assertEquals(1, Stats.step(2, true));
+        assertEquals(0.5, Stats.step(2.2, false));
     }
 
     @Test

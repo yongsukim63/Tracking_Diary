@@ -1,0 +1,285 @@
+package com.example.trackingdiary;
+
+import java.awt.BasicStroke;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Path2D;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.ToDoubleFunction;
+import javax.accessibility.AccessibleContext;
+import javax.swing.JComponent;
+import javax.swing.Scrollable;
+
+/** 구간마다 막대 하나를 그린다. 구간이 많으면 옆으로 넓어져 스크롤된다. */
+final class StatsChart extends JComponent implements Scrollable {
+    enum Measure {
+        DISTANCE("거리", "km", false, b -> b.km()),
+        TIME("시간", "시간", false, b -> b.time().toMinutes() / 60.0),
+        COUNT("횟수", "회", true, b -> b.count());
+
+        final String label;
+        final String unit;
+        final boolean whole;
+        final ToDoubleFunction<Stats.Bucket> value;
+
+        Measure(String label, String unit, boolean whole, ToDoubleFunction<Stats.Bucket> value) {
+            this.label = label;
+            this.unit = unit;
+            this.whole = whole;
+            this.value = value;
+        }
+
+        String text(Stats.Bucket b) {
+            return switch (this) {
+                case DISTANCE -> kilometers(b.km());
+                case TIME -> hours(b.time());
+                case COUNT -> b.count() + "회";
+            };
+        }
+    }
+
+    private static final int TOP = 34, BOTTOM = 46, MIN_SLOT = 12, MAX_BAR = 24, AXIS = 56;
+    private static final DateTimeFormatter SHORT = DateTimeFormatter.ofPattern("M/d");
+    private static final DateTimeFormatter FULL = DateTimeFormatter.ofPattern("yyyy.M.d.(E)", Locale.KOREAN);
+
+    private List<Stats.Bucket> buckets = List.of();
+    private Stats.Unit unit = Stats.Unit.MONTH;
+    private Measure measure = Measure.DISTANCE;
+    private int hovered = -1;
+    /** 가로로 스크롤해도 남아 있는 눈금 글자. */
+    final JComponent axis = new JComponent() {
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            Theme.smooth(g);
+            g.setColor(Theme.BACKGROUND);
+            g.fillRect(0, 0, getWidth(), getHeight());
+            g.setFont(Theme.font(Font.PLAIN, 12));
+            g.setColor(Theme.MUTED);
+            FontMetrics m = g.getFontMetrics();
+            g.drawString("(" + measure.unit + ")", 8, 16);
+            if (hasData()) {
+                double step = Stats.step(max(), measure.whole);
+                for (int i = 0; i * step <= top() + step / 1000; i++) {
+                    String text = step < 1 ? String.format(Locale.ROOT, "%.1f", i * step) : String.format(Locale.ROOT, "%,.0f", i * step);
+                    g.drawString(text, getWidth() - 8 - m.stringWidth(text), (int) y(i * step) + 4);
+                }
+            }
+            g.dispose();
+        }
+    };
+
+    StatsChart() {
+        axis.setPreferredSize(new Dimension(AXIS, 10));
+        MouseAdapter mouse = new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                hover(e.getY() < getHeight() - BOTTOM ? (int) (e.getX() / slot()) : -1);
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                hover(-1);
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
+    }
+
+    @Override
+    public AccessibleContext getAccessibleContext() {
+        if (accessibleContext == null) accessibleContext = new AccessibleJComponent() {};
+        return accessibleContext;
+    }
+
+    static String kilometers(double km) {
+        return String.format(Locale.ROOT, "%,.1f km", km);
+    }
+
+    static String hours(Duration time) {
+        return time.isZero() ? "0분" : DiaryWriter.duration(time);
+    }
+
+    static String period(Stats.Bucket b, Stats.Unit unit) {
+        if (unit == Stats.Unit.DAY) return FULL.format(b.from());
+        if (unit == Stats.Unit.MONTH && b.from().getDayOfMonth() == 1 && b.to().equals(b.to().withDayOfMonth(b.to().lengthOfMonth()))) {
+            return b.from().getYear() + "년 " + b.from().getMonthValue() + "월";
+        }
+        return FULL.format(b.from()) + " ~ " + FULL.format(b.to());
+    }
+
+    void show(List<Stats.Bucket> buckets, Stats.Unit unit, Measure measure) {
+        this.buckets = buckets;
+        this.unit = unit;
+        this.measure = measure;
+        hovered = -1;
+        getAccessibleContext().setAccessibleName(unit.label + " " + measure.label + " 막대그래프");
+        revalidate();
+        repaint();
+        axis.repaint();
+    }
+
+    private void hover(int index) {
+        int next = index >= 0 && index < buckets.size() ? index : -1;
+        if (next == hovered) return;
+        hovered = next;
+        repaint();
+    }
+
+    private boolean hasData() {
+        return max() > 0;
+    }
+
+    private double max() {
+        return buckets.stream().mapToDouble(measure.value).max().orElse(0);
+    }
+
+    /** 가장 높은 눈금. */
+    private double top() {
+        double step = Stats.step(max(), measure.whole);
+        return Math.ceil(max() / step - 1e-9) * step;
+    }
+
+    private double y(double value) {
+        return getHeight() - BOTTOM - value / top() * (getHeight() - TOP - BOTTOM);
+    }
+
+    private double slot() {
+        return buckets.isEmpty() ? 1 : (double) getWidth() / buckets.size();
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        Graphics2D g = (Graphics2D) graphics.create();
+        Theme.smooth(g);
+        g.setColor(Theme.BACKGROUND);
+        g.fillRect(0, 0, getWidth(), getHeight());
+        g.setFont(Theme.font(Font.PLAIN, 12));
+        Rectangle view = getVisibleRect();
+        if (!hasData()) {
+            String text = "이 기간에 기록한 " + measure.label + (measure == Measure.TIME ? "이" : "가") + " 없습니다.";
+            g.setFont(Theme.font(Font.PLAIN, 14));
+            g.setColor(Theme.MUTED);
+            g.drawString(text, view.x + (view.width - g.getFontMetrics().stringWidth(text)) / 2, getHeight() / 2);
+            g.dispose();
+            return;
+        }
+        double step = Stats.step(max(), measure.whole);
+        g.setColor(Theme.LINE);
+        g.setStroke(new BasicStroke(1));
+        for (int i = 0; i * step <= top() + step / 1000; i++) {
+            int y = (int) y(i * step);
+            g.drawLine(view.x, y, view.x + view.width, y);
+        }
+        double slot = slot(), width = Math.max(3, Math.min(MAX_BAR, slot - Math.max(2, slot * 0.3)));
+        int best = 0;
+        for (int i = 0; i < buckets.size(); i++) {
+            double value = measure.value.applyAsDouble(buckets.get(i));
+            if (value > measure.value.applyAsDouble(buckets.get(best))) best = i;
+            double x = i * slot + (slot - width) / 2;
+            if (value <= 0 || x > view.x + view.width || x + width < view.x) continue;
+            g.setColor(i == hovered ? Theme.ACCENT.darker() : Theme.ACCENT);
+            g.fill(bar(x, Math.min(y(value), y(0) - 1), width, y(0)));
+        }
+        paintDates(g, slot);
+        if (hovered >= 0) {
+            paintTip(g, view, slot);
+        } else { // 숫자를 막대마다 적지 않고 가장 큰 값만 적는다.
+            String text = "최고 " + measure.text(buckets.get(best));
+            FontMetrics m = g.getFontMetrics();
+            double x = best * slot + (slot - m.stringWidth(text)) / 2;
+            g.setColor(Theme.TEXT);
+            g.drawString(text, (int) Math.max(2, Math.min(getWidth() - m.stringWidth(text) - 2, x)),
+                    (int) y(measure.value.applyAsDouble(buckets.get(best))) - 7);
+        }
+        g.dispose();
+    }
+
+    /** 위쪽 모서리만 둥근 막대. */
+    private static Path2D bar(double x, double top, double width, double bottom) {
+        double r = Math.min(4, Math.min(width / 2, bottom - top));
+        Path2D bar = new Path2D.Double();
+        bar.moveTo(x, bottom);
+        bar.lineTo(x, top + r);
+        bar.quadTo(x, top, x + r, top);
+        bar.lineTo(x + width - r, top);
+        bar.quadTo(x + width, top, x + width, top + r);
+        bar.lineTo(x + width, bottom);
+        bar.closePath();
+        return bar;
+    }
+
+    /** 겹치지 않을 만큼만 날짜를 적고, 해가 바뀌는 곳에는 아래에 연도를 적는다. */
+    private void paintDates(Graphics2D g, double slot) {
+        FontMetrics m = g.getFontMetrics();
+        int every = (int) Math.max(1, Math.ceil((m.stringWidth("12/30") + 14) / slot));
+        int year = 0;
+        double yearEnd = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < buckets.size(); i += every) {
+            LocalDate from = buckets.get(i).from();
+            String text = unit == Stats.Unit.MONTH ? from.getMonthValue() + "월" : SHORT.format(from);
+            double center = (i + 0.5) * slot;
+            g.setColor(Theme.MUTED);
+            // 양 끝 날짜가 잘리지 않게 안쪽으로 당긴다.
+            double left = Math.min(getWidth() - m.stringWidth(text) - 2, center - m.stringWidth(text) / 2.0);
+            g.drawString(text, (int) Math.max(2, left), getHeight() - BOTTOM + 18);
+            if (from.getYear() == year || center - 18 < yearEnd) continue;
+            year = from.getYear();
+            String label = year + "년";
+            int x = (int) Math.max(2, center - m.stringWidth(label) / 2.0);
+            g.setColor(Theme.TEXT);
+            g.drawString(label, x, getHeight() - BOTTOM + 36);
+            yearEnd = x + m.stringWidth(label) + 8;
+        }
+    }
+
+    private void paintTip(Graphics2D g, Rectangle view, double slot) {
+        Stats.Bucket b = buckets.get(hovered);
+        String text = period(b, unit) + "   " + kilometers(b.km()) + " · " + hours(b.time()) + " · " + b.count() + "회";
+        Dimension size = Theme.bubbleSize(g, text);
+        double center = (hovered + 0.5) * slot;
+        int x = (int) Math.max(view.x + 4, Math.min(view.x + view.width - size.width - 4, center - size.width / 2.0));
+        double value = measure.value.applyAsDouble(b);
+        Theme.paintBubble(g, text, x, Math.max(2, (int) y(value) - size.height - 8));
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+        return new Dimension(buckets.size() * MIN_SLOT, 320);
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+        return new Dimension(700, 320);
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+        return 60;
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+        return visible.width - 60;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+        return getParent().getWidth() >= getPreferredSize().width;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+        return true;
+    }
+}

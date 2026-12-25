@@ -89,20 +89,28 @@ public final class DiaryWriter {
             case START, END -> {
                 LocalTime start = form.time(DiaryForm.Field.START), end = form.time(DiaryForm.Field.END);
                 if (start == null || end == null) yield text;
-                start = start.truncatedTo(ChronoUnit.MINUTES);
-                end = end.truncatedTo(ChronoUnit.MINUTES);
-                Duration elapsed = Duration.between(start, end);
-                if (elapsed.isNegative()) elapsed = elapsed.plusDays(1); // 자정을 넘긴 산행
-                yield setLine(text, "▶ 산행시간 :", TIME.format(start) + "~" + TIME.format(end) + "(" + duration(elapsed) + ")");
+                yield setLine(text, "▶ 산행시간 :", TIME.format(start) + "~" + TIME.format(end)
+                        + "(" + duration(elapsed(start, end)) + ")");
             }
             default -> text;
         };
+    }
+
+    /** 산행기 양식의 산행일을 바꾼다. 그 줄이 없으면 그대로 둔다. */
+    static String withDate(String text, LocalDate date) {
+        return setLine(text, "▶ 산 행 일 :", DATE.format(date));
     }
 
     /** 적어 둔 입력칸을 모두 초안에 옮긴다. */
     static String syncAll(String text, DiaryForm form) {
         for (DiaryForm.Field field : form.values().keySet()) text = sync(text, form, field);
         return text;
+    }
+
+    /** 표시하는 시각끼리 뺀 값과 어긋나지 않게 분 단위로 자른 소요 시간. 끝이 이르면 자정을 넘긴 것으로 본다. */
+    static Duration elapsed(LocalTime start, LocalTime end) {
+        Duration elapsed = Duration.between(start.truncatedTo(ChronoUnit.MINUTES), end.truncatedTo(ChronoUnit.MINUTES));
+        return elapsed.isNegative() ? elapsed.plusDays(1) : elapsed;
     }
 
     private static String setLine(String text, String head, String value) {

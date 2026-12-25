@@ -15,22 +15,36 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JProgressBar;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.TransferHandler;
@@ -43,13 +57,15 @@ final class MainFrame extends JFrame {
     private final DiaryStore store;
     private final ShoeStore shoes;
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
-    private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack, this::openMap,
-            this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes);
+    private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack,
+            this::matchTime, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes);
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final MapPanel map;
+    private final StatsPanel stats;
     private final JLabel monthLabel = new JLabel();
     private final JButton openButton = button("GPX 불러오기", this::chooseFiles);
+    private final JButton excelButton = button("엑셀 ▼", this::showExcelMenu);
     private final Timer autosave = new Timer(800, e -> save());
 
     private LocalDate selected = LocalDate.now();
@@ -63,6 +79,7 @@ final class MainFrame extends JFrame {
     private boolean dirty;
     private File lastFolder;
     private File lastPhotoFolder;
+    private File lastExcelFolder;
 
     MainFrame(DiaryStore store) {
         super("트래킹 다이어리");
@@ -84,6 +101,11 @@ final class MainFrame extends JFrame {
         navigation.add(next);
         navigation.add(button("오늘", () -> select(LocalDate.now())));
         navigation.add(openButton);
+        excelButton.setToolTipText("일지를 엑셀로 내보내거나 엑셀에서 가져옵니다");
+        navigation.add(excelButton);
+        JButton statsButton = button("통계", this::showStats);
+        statsButton.setToolTipText("기간별 운동량을 그래프로 봅니다");
+        navigation.add(statsButton);
 
         JPanel header = new JPanel(new BorderLayout());
         header.setBackground(Theme.BACKGROUND);
@@ -99,6 +121,8 @@ final class MainFrame extends JFrame {
         home.add(diary, BorderLayout.EAST);
         root.add(home, "calendar");
         root.add(map, "map");
+        stats = new StatsPanel(store, this::showCalendar);
+        root.add(stats, "stats");
         add(root);
 
         setTransferHandler(new FileDropHandler());
@@ -112,7 +136,7 @@ final class MainFrame extends JFrame {
                 }
             }
         });
-        setMinimumSize(new Dimension(900, 600));
+        setMinimumSize(new Dimension(1050, 600));
         pack();
         Dimension screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().getSize();
         setSize(Math.min(getWidth(), screen.width), Math.min(getHeight(), screen.height)); // 작업 표시줄에 가리지 않게 한다.
@@ -130,7 +154,7 @@ final class MainFrame extends JFrame {
     private void select(LocalDate date) {
         if (!save()) return; // 저장하지 못한 글을 잃지 않도록 날짜를 옮기지 않는다.
         List<Path> files = trackFiles(date);
-        boolean keep = date.equals(selected) && (track == null ? chosen : files.contains(track));
+        boolean keep = date.equals(selected) && (track == null ? chosen : files.contains(track) || notes(date).contains(track));
         if (!keep) chosen = false;
         open(date, keep ? track : firstTrack(date, files));
     }
@@ -140,6 +164,14 @@ final class MainFrame extends JFrame {
             return store.trackFiles(date);
         } catch (IOException e) {
             return List.of(); // 이어서 일기를 읽을 때 오류를 보여 준다.
+        }
+    }
+
+    private List<Path> notes(LocalDate date) {
+        try {
+            return store.notes(date);
+        } catch (IOException e) {
+            return List.of();
         }
     }
 
@@ -198,7 +230,7 @@ final class MainFrame extends JFrame {
                     LocalDate date = month.atDay(day);
                     try {
                         DayRecord record = new DayRecord(store.readText(date), store.tracks(date), store.photos(date),
-                                store.places(date), store.route(date), store.readForm(date, null));
+                                store.places(date), store.route(date), store.readForm(date, null), store.noteTracks(date));
                         if (!record.photos().isEmpty()) loadCover(record.photos().get(0));
                         if (!record.equals(DayRecord.EMPTY)) result.put(date, record);
                     } catch (IOException e) {
@@ -303,6 +335,12 @@ final class MainFrame extends JFrame {
             protected void done() {
                 openButton.setEnabled(true);
                 diary.setStatus("");
+                if (imported.size() == 1 && files.size() == 1 && diary.isEditable()
+                        && (track == null || DiaryStore.isNote(track))
+                        && (!diary.text().isBlank() || !diary.form().isEmpty())) {
+                    Imported i = imported.get(0);
+                    if (!putInJournal(selected, track, i.file.toPath(), i.summary)) return;
+                }
                 boolean added = false;
                 for (Imported i : imported) {
                     // 보관하면 일지 파일이 바뀔 수 있으므로, 분석하는 동안 쓴 글을 먼저 저장한다.
@@ -333,7 +371,8 @@ final class MainFrame extends JFrame {
                     }
                     DiaryForm written = diary.form(); // 먼저 적어 둔 값은 GPX 값으로 바꾸지 않는다.
                     diary.showForm(written.fill(DiaryWriter.form(i.summary, i.zone)), shoeNames());
-                    diary.append(DiaryWriter.syncAll(DiaryWriter.draft(i.summary, i.date, i.zone), written));
+                    if (DiaryWriter.hasForm(diary.text())) edited(); // 이미 쓴 산행기에는 초안을 덧붙이지 않고 빈칸만 채운다.
+                    else diary.append(DiaryWriter.syncAll(DiaryWriter.draft(i.summary, i.date, i.zone), written));
                     save();
                 }
                 if (added) {
@@ -346,6 +385,248 @@ final class MainFrame extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    /** 고른 일지에 GPX를 넣을지 묻고, 넣으면 고른 대로 날짜와 시각을 맞춘다.
+     *  @return 새 일지로 추가하기로 했으면 true */
+    private boolean putInJournal(LocalDate date, Path journal, Path gpx, TrackSummary summary) {
+        if (!save()) return false;
+        String name = diary.form().get(DiaryForm.Field.NAME);
+        TimeChoice choice = new TimeChoice(date, diary.form(), summary);
+        String lead = "지금 고른 일지에 이 GPX를 넣을까요?\n일지: " + date + " " + (name.isEmpty() ? "하루 일기" : name)
+                + "\nGPX: " + (summary.hasTime() ? choice.gpxDate + " " : "") + summary.name();
+        Object[] options = {"이 일지에 넣기", "새 일지로 추가", "취소"};
+        boolean sameDay = choice.gpxDate.equals(date);
+        int answer = choice.ask(lead, "GPX 불러오기", options, options[sameDay ? 0 : 1]);
+        if (answer == 0) matchJournal(date, journal, gpx, summary, choice);
+        return answer == 1;
+    }
+
+    /** GPX가 든 일지의 날짜와 시각을 GPX에 맞춘다. */
+    private void matchTime(DiaryStore.Track gpx) {
+        if (!save()) return;
+        LocalDate date = selected;
+        try {
+            TimeChoice choice = new TimeChoice(date, store.readForm(date, gpx.file()), gpx.summary());
+            if (choice.isEmpty()) {
+                diary.setStatus("일지의 날짜와 시각이 이미 GPX와 같습니다.");
+                return;
+            }
+            Object[] options = {"바꾸기", "취소"};
+            if (choice.ask("일지를 GPX에 기록된 값으로 바꿉니다.", "날짜·시각 맞추기", options, options[0]) == 0) {
+                matchJournal(date, gpx.file(), gpx.file(), gpx.summary(), choice);
+            }
+        } catch (IOException e) {
+            diary.setStatus("일지를 읽지 못했습니다: " + e.getMessage());
+        }
+    }
+
+    /** 일지에 GPX를 넣고, 고른 날짜와 시각을 바꾸고, 빈칸을 채운다. */
+    private void matchJournal(LocalDate date, Path journal, Path gpx, TrackSummary summary, TimeChoice choice) {
+        LocalDate to = choice.date();
+        try {
+            String text = store.readText(date, journal);
+            DiaryForm form = choice.apply(store.readForm(date, journal));
+            boolean stay = gpx.equals(journal) && to.equals(date);
+            Path file = stay ? journal : store.attachTrack(date, journal, to, gpx, summary);
+            if (file == null) {
+                JOptionPane.showMessageDialog(this, to + "에 이미 등록된 GPX입니다. 일지는 바꾸지 않았습니다.", getTitle(),
+                        JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            if (!to.equals(date)) text = DiaryWriter.withDate(text, to);
+            if (!DiaryWriter.hasForm(text) && !gpx.equals(journal)) {
+                String draft = DiaryWriter.syncAll(DiaryWriter.draft(summary, to, summary.zone()), form);
+                text = text.isBlank() ? draft : text.stripTrailing() + "\n\n" + draft;
+            } else if (choice.changesTime()) {
+                text = DiaryWriter.sync(text, form, DiaryForm.Field.START);
+            }
+            store.writeText(to, file, text);
+            store.writeForm(to, file, form);
+            chosen = true;
+            open(to, file);
+            loadedMonth = null; // 바뀐 기록을 다시 읽는다.
+            showCalendar();
+            loadMonth();
+            diary.setStatus(gpx.equals(journal) ? "일지를 GPX에 맞췄습니다." : "일지에 GPX를 넣었습니다.");
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(this, "일지를 바꾸지 못했습니다: " + e.getMessage(), getTitle(), JOptionPane.WARNING_MESSAGE);
+            loadedMonth = null;
+            select(selected);
+        }
+    }
+
+    /** 일지와 GPX가 다른 날짜와 시각. 바꿀 것만 표시해 고른다. */
+    private final class TimeChoice {
+        private final LocalDate old;
+        private final LocalDate gpxDate;
+        private final DiaryForm gpx;
+        private final JCheckBox day;
+        private final Map<DiaryForm.Field, JCheckBox> times = new EnumMap<>(DiaryForm.Field.class);
+
+        TimeChoice(LocalDate old, DiaryForm form, TrackSummary summary) {
+            this.old = old;
+            ZoneId zone = summary.zone();
+            gpxDate = summary.hasTime() ? summary.start().atZone(zone).toLocalDate() : old;
+            gpx = DiaryWriter.form(summary, zone);
+            day = gpxDate.equals(old) ? null : new JCheckBox("날짜: " + old + " → " + gpxDate, true);
+            for (DiaryForm.Field field : List.of(DiaryForm.Field.START, DiaryForm.Field.END)) {
+                LocalTime from = form.time(field), to = gpx.time(field);
+                // 빈칸은 묻지 않고 채운다. 초만 다른 시각은 같은 것으로 본다.
+                if (to == null || form.get(field).isEmpty()
+                        || from != null && from.withSecond(0).equals(to.withSecond(0))) continue;
+                times.put(field, new JCheckBox(field.label + ": " + form.get(field) + " → " + gpx.get(field), true));
+            }
+        }
+
+        boolean isEmpty() {
+            return day == null && times.isEmpty();
+        }
+
+        int ask(String lead, String heading, Object[] options, Object initial) {
+            List<Object> message = new ArrayList<>(List.of(lead));
+            if (!isEmpty()) message.addAll(List.of(" ", "GPX에 맞춰 바꿀 것:"));
+            if (day != null) message.add(day);
+            message.addAll(times.values());
+            if (day != null && !records.getOrDefault(old, DayRecord.EMPTY).photos().isEmpty()) {
+                message.add("사진은 " + old + "에 그대로 남습니다.");
+            }
+            return JOptionPane.showOptionDialog(MainFrame.this, message.toArray(), heading, JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.QUESTION_MESSAGE, null, options, initial);
+        }
+
+        LocalDate date() {
+            return day != null && day.isSelected() ? gpxDate : old;
+        }
+
+        boolean changesTime() {
+            return times.values().stream().anyMatch(JCheckBox::isSelected);
+        }
+
+        DiaryForm apply(DiaryForm form) {
+            for (var e : times.entrySet()) if (e.getValue().isSelected()) form = form.with(e.getKey(), gpx.get(e.getKey()));
+            return form.fill(gpx);
+        }
+    }
+
+    private void showExcelMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        YearMonth month = YearMonth.from(selected);
+        String name = month.getYear() + "년 " + month.getMonthValue() + "월";
+        addItem(menu, name + " 일지 내보내기…", () -> exportExcel("운동일지 " + month, d -> YearMonth.from(d).equals(month)));
+        addItem(menu, "전체 일지 내보내기…", () -> exportExcel("운동일지 전체", d -> true));
+        menu.addSeparator();
+        addItem(menu, "엑셀에서 가져오기…", this::importExcel);
+        menu.show(excelButton, 0, excelButton.getHeight() + 2);
+    }
+
+    private static void addItem(JPopupMenu menu, String text, Runnable action) {
+        JMenuItem item = new JMenuItem(text);
+        item.setFont(Theme.font(Font.PLAIN, 13));
+        item.addActionListener(e -> action.run());
+        menu.add(item);
+    }
+
+    private JFileChooser excelChooser(String heading) {
+        JFileChooser chooser = new JFileChooser(lastExcelFolder);
+        chooser.setDialogTitle(heading);
+        chooser.setFileFilter(new FileNameExtensionFilter("엑셀 파일 (*.xlsx)", "xlsx"));
+        return chooser;
+    }
+
+    private void exportExcel(String name, Predicate<LocalDate> chosen) {
+        if (!save()) return;
+        JFileChooser chooser = excelChooser("엑셀로 내보내기");
+        chooser.setSelectedFile(new File(name + ".xlsx"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        lastExcelFolder = chooser.getCurrentDirectory();
+        String path = chooser.getSelectedFile().getPath();
+        Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(".xlsx") ? path : path + ".xlsx");
+        if (Files.exists(file) && !confirm(file.getFileName() + " 파일이 이미 있습니다.\n이 파일의 내용을 지우고 새로 저장할까요?")) return;
+        busy("엑셀로 내보내는 중…", () -> ExcelDiary.write(store, chosen, file), done -> {
+            String message = "일지 " + done.count() + "건을 저장했습니다.\n" + file;
+            if (done.cut() > 0) message += "\n엑셀 칸에 다 들어가지 않는 긴 글 " + done.cut() + "건은 뒷부분을 잘랐습니다.";
+            JOptionPane.showMessageDialog(this, message, "엑셀로 내보내기", JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    private void importExcel() {
+        JFileChooser chooser = excelChooser("엑셀에서 가져오기");
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION || !save()) return;
+        lastExcelFolder = chooser.getCurrentDirectory();
+        Path file = chooser.getSelectedFile().toPath();
+        busy("엑셀을 읽는 중…", () -> ExcelDiary.plan(store, file), this::confirmImport);
+    }
+
+    private void confirmImport(ExcelDiary.Plan plan) {
+        int added = plan.added().size(), changed = plan.changed().size();
+        List<String> lines = new ArrayList<>(List.of("새로 추가할 일지: " + added + "건"));
+        if (changed > 0) lines.add("이미 있지만 내용이 다른 일지: " + changed + "건");
+        if (plan.same() > 0) lines.add("이미 같은 내용이 있는 일지: " + plan.same() + "건");
+        if (plan.undated() > 0) lines.add("날짜를 읽지 못해 건너뛸 줄: " + plan.undated() + "건");
+        String message = String.join("\n", lines);
+        if (added + changed == 0) {
+            JOptionPane.showMessageDialog(this, message, "엑셀에서 가져오기", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        List<String> options = new ArrayList<>();
+        if (added > 0) options.add("새 일지만 추가");
+        if (changed > 0) options.add(added > 0 ? "추가하고 다른 일지도 바꾸기" : "엑셀 내용으로 바꾸기");
+        options.add("취소");
+        if (changed > 0) message += "\n\n바꾸면 지금 일지를 먼저 저장 폴더에 엑셀로 백업합니다.";
+        int answer = JOptionPane.showOptionDialog(this, message, "엑셀에서 가져오기", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.QUESTION_MESSAGE, null, options.toArray(), options.get(0));
+        if (answer < 0 || answer == options.size() - 1) return;
+        boolean replace = changed > 0 && answer == options.size() - 2;
+        busy("일지를 가져오는 중…", () -> {
+            if (replace) backup();
+            LocalDate last = ExcelDiary.apply(store, plan, replace);
+            shoes.addMissing(ExcelDiary.shoes(plan, replace));
+            return Optional.ofNullable(last);
+        }, last -> {
+            chosen = false;
+            loadedMonth = null; // 바뀐 기록을 다시 읽는다.
+            select(last.orElse(selected));
+            diary.setStatus("엑셀에서 " + added + "건을 추가" + (replace ? "하고 " + changed + "건을 바꿨습니다." : "했습니다."));
+        });
+    }
+
+    /** 오래 걸리는 일을 하는 동안 일지를 고치지 못하게 창을 막는다. */
+    private <T> void busy(String message, Callable<T> work, Consumer<T> done) {
+        JDialog dialog = new JDialog(this, getTitle(), true);
+        dialog.setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        JLabel label = new JLabel(message);
+        label.setFont(Theme.font(Font.PLAIN, 14));
+        JProgressBar bar = new JProgressBar();
+        bar.setIndeterminate(true);
+        JPanel content = new JPanel(new BorderLayout(0, 12));
+        content.setBorder(BorderFactory.createEmptyBorder(18, 24, 20, 24));
+        content.add(label, BorderLayout.NORTH);
+        content.add(bar, BorderLayout.CENTER);
+        dialog.setContentPane(content);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        SwingWorker<T, Void> worker = new SwingWorker<>() {
+            @Override
+            protected T doInBackground() throws Exception {
+                return work.call();
+            }
+
+            @Override
+            protected void done() {
+                dialog.dispose();
+            }
+        };
+        worker.execute();
+        dialog.setVisible(true); // 일이 끝날 때까지 여기서 기다린다.
+        try {
+            done.accept(worker.get());
+        } catch (InterruptedException | ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            JOptionPane.showMessageDialog(this, "끝내지 못했습니다.\n" + cause.getMessage(), getTitle(), JOptionPane.WARNING_MESSAGE);
+            loadedMonth = null;
+            select(selected);
+        }
     }
 
     private void choosePhotos() {
@@ -425,6 +706,13 @@ final class MainFrame extends JFrame {
         calendar.requestFocusInWindow();
     }
 
+    private void showStats() {
+        if (!save()) return; // 방금 적은 값까지 넣는다.
+        cards.show(root, "stats");
+        stats.load();
+        stats.requestFocusInWindow();
+    }
+
     private void openDayOnMap() {
         openMap(records.getOrDefault(selected, DayRecord.EMPTY).allTracks());
     }
@@ -453,12 +741,34 @@ final class MainFrame extends JFrame {
     private void manageShoes() {
         if (!save()) return; // 누적 거리에 방금 적은 값까지 넣는다.
         try {
-            new ShoeDialog(this, shoes).setVisible(true);
+            ShoeDialog dialog;
+            do { // 합친 뒤에는 결과를 볼 수 있게 목록을 다시 연다.
+                dialog = new ShoeDialog(this, shoes);
+                dialog.setVisible(true);
+                if (dialog.mergeInto() != null) mergeShoes(dialog.mergeNames(), dialog.mergeInto());
+            } while (dialog.mergeInto() != null);
         } catch (IOException e) {
             JOptionPane.showMessageDialog(this, "신발 목록을 읽지 못했습니다: " + e.getMessage(), getTitle(),
                     JOptionPane.WARNING_MESSAGE);
         }
         diary.setShoes(shoeNames());
+    }
+
+    private void mergeShoes(List<String> names, String keep) {
+        busy("신발을 합치는 중…", () -> {
+            backup();
+            return shoes.merge(names, keep);
+        }, changed -> {
+            loadedMonth = null; // 이름이 바뀐 일지를 다시 읽는다.
+            select(selected);
+            diary.setStatus("신발을 '" + keep + "'(으)로 합치고 일지 " + changed + "건의 이름을 바꿨습니다.");
+        });
+    }
+
+    /** 여러 일지를 한꺼번에 바꾸기 전에 지금 내용을 저장 폴더에 남긴다. */
+    private void backup() throws IOException {
+        String time = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now());
+        ExcelDiary.write(store, d -> true, store.root().resolve("backup-" + time + ".xlsx"));
     }
 
     private void editPlaces() {

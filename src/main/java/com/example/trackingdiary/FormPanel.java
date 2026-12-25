@@ -30,8 +30,8 @@ import javax.swing.text.JTextComponent;
 final class FormPanel extends JPanel {
     private final Map<Field, JTextComponent> texts = new EnumMap<>(Field.class);
     private final JComboBox<String> shoes = new JComboBox<>();
-    /** 훈련명에 따라 자동으로 정해지는 칸. */
-    private final JTextField club = new JTextField(), notice = new JTextField(), noticeKind = new JTextField();
+    /** 소속, 공지, 공지내용을 마지막으로 맞춘 운동명. */
+    private DiaryForm named = DiaryForm.EMPTY;
     private final Consumer<Field> onEdit;
     private final List<JComponent> inputs = new ArrayList<>();
     private boolean loading;
@@ -59,12 +59,16 @@ final class FormPanel extends JPanel {
         shoes.addActionListener(e -> {
             if (!loading) onEdit.accept(Field.SHOES);
         });
-        place(Field.SHOES, shoes, 5, 0, 2);
-        add(manage, at(5, 3, 1, 0));
-        derived("소속", club, 6, 0);
-        derived("공지", notice, 6, 2);
-        derived("공지내용", noticeKind, 7, 0);
-        choice(Field.FEATURE, DiaryForm.FEATURES, 7, 2);
+        text(Field.HEART, 5, 0, 1);
+        choice(Field.FEATURE, DiaryForm.FEATURES, 5, 2);
+        place(Field.SHOES, shoes, 6, 0, 2);
+        add(manage, at(6, 3, 1, 0));
+        choice(Field.CLUB, DiaryForm.CLUBS, 7, 0);
+        choice(Field.NOTICE, DiaryForm.NOTICES, 7, 2);
+        choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 8, 0);
+        for (Field field : DiaryForm.DERIVED) {
+            texts.get(field).setToolTipText("운동명에 따라 채워지며, 직접 고칠 수도 있습니다");
+        }
     }
 
     private static GridBagConstraints at(int row, int column, int width, double weight) {
@@ -72,28 +76,17 @@ final class FormPanel extends JPanel {
                 GridBagConstraints.HORIZONTAL, new Insets(2, column == 0 ? 0 : 6, 2, 0), 0, 0);
     }
 
-    private void derived(String name, JTextField output, int row, int column) {
-        output.setEditable(false);
-        output.setFocusable(false);
-        output.setToolTipText("훈련명에 따라 자동으로 정해집니다");
-        place(name, output, row, column, 1);
-    }
-
     private void place(Field field, JComponent input, int row, int column, int width) {
-        place(field.label, input, row, column, width);
-        inputs.add(input);
-    }
-
-    private void place(String name, JComponent input, int row, int column, int width) {
-        JLabel label = new JLabel(name);
+        JLabel label = new JLabel(field.label);
         label.setFont(Theme.font(Font.PLAIN, 12));
         label.setForeground(Theme.MUTED);
         label.setLabelFor(input);
         add(label, at(row, column, 1, 0));
         input.setFont(Theme.font(Font.PLAIN, 13));
-        input.getAccessibleContext().setAccessibleName(name);
+        input.getAccessibleContext().setAccessibleName(field.label);
         input.setPreferredSize(new Dimension(60, 26)); // 긴 글이 칸을 넓히지 않게 한다.
         add(input, at(row, column + 1, width, 1));
+        inputs.add(input);
     }
 
     private JTextField text(Field field, int row, int column, int width) {
@@ -141,34 +134,44 @@ final class FormPanel extends JPanel {
 
     private void changed(Field field) {
         if (loading) return;
+        if (field == Field.NAME) followName();
         showState();
         onEdit.accept(field);
     }
 
-    /** 알아볼 수 없는 값을 붉게 표시하고, 훈련명으로 정해지는 칸을 보여 준다. */
+    /** 운동명을 고치면 소속, 공지, 공지내용도 맞춘다. 직접 고친 칸은 그대로 둔다. */
+    private void followName() {
+        DiaryForm next = DiaryForm.EMPTY.with(Field.NAME, texts.get(Field.NAME).getText());
+        loading = true;
+        for (Field field : DiaryForm.DERIVED) {
+            JTextComponent input = texts.get(field);
+            if (input.getText().isBlank() || input.getText().equals(named.derived(field))) input.setText(next.derived(field));
+        }
+        loading = false;
+        named = next;
+    }
+
+    /** 알아볼 수 없는 값을 붉게 표시한다. */
     private void showState() {
         DiaryForm form = form();
         texts.forEach((field, input) -> input.setForeground(form.invalid(field) ? Theme.SUNDAY : Theme.TEXT));
-        boolean named = !form.get(Field.NAME).isEmpty();
-        club.setText(named ? form.club() : "");
-        notice.setText(named ? form.notice() : "");
-        noticeKind.setText(named ? form.noticeKind() : "");
     }
 
     DiaryForm form() {
         Map<Field, String> values = new EnumMap<>(Field.class);
         texts.forEach((field, input) -> values.put(field, input.getText()));
         values.put(Field.SHOES, shoes.getSelectedItem() == null ? "" : shoes.getSelectedItem().toString());
-        return new DiaryForm(values);
+        return new DiaryForm(values).withoutDerived();
     }
 
     void show(DiaryForm form, List<String> shoeNames, boolean editable) {
         loading = true;
         texts.forEach((field, input) -> {
-            if (input.getText().equals(form.get(field))) return;
-            input.setText(form.get(field));
+            if (input.getText().equals(form.shown(field))) return;
+            input.setText(form.shown(field));
             input.setCaretPosition(0);
         });
+        named = form;
         setShoes(shoeNames, form.get(Field.SHOES));
         inputs.forEach(input -> input.setEnabled(editable));
         loading = false;

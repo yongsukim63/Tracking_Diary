@@ -72,6 +72,7 @@ final class DiaryPanel extends JPanel {
     private final JButton placeButton = new JButton();
     private final JButton templateButton = new JButton("산행기 양식 넣기");
     private final Consumer<DiaryStore.Track> onRemove;
+    private final Consumer<DiaryStore.Track> onMatchTime;
     private final Consumer<List<DiaryStore.Track>> onOpenMap;
     private List<DiaryStore.Track> tracks = List.of();
     /** 사진을 지도에서 볼 때 함께 그릴 경로. */
@@ -80,7 +81,7 @@ final class DiaryPanel extends JPanel {
 
     /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
     DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove,
-               Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
+               Consumer<DiaryStore.Track> onMatchTime, Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
                Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes) {
         super(new BorderLayout(0, 8));
         form = new FormPanel(field -> {
@@ -89,6 +90,7 @@ final class DiaryPanel extends JPanel {
         }, onManageShoes);
         this.onSelectDiary = onSelectDiary;
         this.onRemove = onRemove;
+        this.onMatchTime = onMatchTime;
         this.onOpenMap = onOpenMap;
         setBackground(Theme.PANEL);
         setBorder(BorderFactory.createCompoundBorder(
@@ -319,10 +321,17 @@ final class DiaryPanel extends JPanel {
             String number = tracks.size() > 1 ? (i + 1) + ". " : "";
             trackList.add(trackRow(track, number));
             String name = track.summary() == null ? track.file().getFileName().toString() : track.summary().name();
-            addTab(group, number + name, track.file(), selected);
+            addTab(group, name, track.file(), selected);
         }
         if (selected == null || !record.text().isBlank() || !record.places().isEmpty()
-                || !record.form().isEmpty()) addTab(group, "하루 일기", null, selected);
+                || !record.form().isEmpty()) {
+            String name = record.form().get(DiaryForm.Field.NAME);
+            addTab(group, name.isEmpty() ? "하루 일기" : name, null, selected);
+        }
+        for (DiaryStore.Track note : record.notes()) {
+            String name = note.form().get(DiaryForm.Field.NAME);
+            addTab(group, name.isEmpty() ? "일지" : name, note.file(), selected);
+        }
         tabs.setVisible(tabs.getComponentCount() > 1);
         showPlaces(record.places(), record.route() == null ? null : record.route().summary());
         placeRow.setVisible(selected == null);
@@ -342,7 +351,9 @@ final class DiaryPanel extends JPanel {
         placeRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, placeRow.getPreferredSize().height));
     }
 
-    private void addTab(ButtonGroup group, String text, Path track, Path selected) {
+    /** 이름이 비슷해도 가려 볼 수 있게 순서를 붙인다. 앞쪽 번호는 위의 GPX 기록 번호와 같다. */
+    private void addTab(ButtonGroup group, String name, Path track, Path selected) {
+        String text = (tabs.getComponentCount() + 1) + ". " + name;
         JToggleButton tab = new JToggleButton();
         tab.putClientProperty("html.disable", true);
         tab.setText(text);
@@ -379,7 +390,7 @@ final class DiaryPanel extends JPanel {
         label.putClientProperty("html.disable", true);
         label.setFont(Theme.font(Font.PLAIN, 13));
         label.setForeground(Theme.TEXT);
-        String detail = track.file().getFileName().toString();
+        String detail = text + " · " + track.file().getFileName();
         if (t != null && !t.moving().isZero()) detail += " · 쉬는 시간 제외 " + DiaryWriter.duration(t.moving());
         if (t != null && t.maxEle() != null) detail += " · 최고 고도 " + Math.round(t.maxEle()) + "m";
         label.setToolTipText(detail);
@@ -394,12 +405,23 @@ final class DiaryPanel extends JPanel {
         remove.setToolTipText("이 날짜에서 GPX 기록 삭제");
         remove.addActionListener(e -> onRemove.accept(track));
 
+        JPanel buttons = new JPanel(new BorderLayout(6, 0));
+        buttons.setOpaque(false);
+        if (t != null && t.hasTime()) {
+            JButton match = new JButton("시각 맞추기");
+            match.setFont(Theme.font(Font.PLAIN, 12));
+            match.setToolTipText("일지의 날짜와 시작·종료 시각을 GPX에 기록된 값으로 바꿉니다");
+            match.addActionListener(e -> onMatchTime.accept(track));
+            buttons.add(match, BorderLayout.CENTER);
+        }
+        buttons.add(remove, BorderLayout.EAST);
+
         JPanel row = new JPanel(new BorderLayout(8, 0));
         row.setOpaque(false);
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         row.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
         row.add(label, BorderLayout.CENTER);
-        row.add(remove, BorderLayout.EAST);
+        row.add(buttons, BorderLayout.EAST);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
     }

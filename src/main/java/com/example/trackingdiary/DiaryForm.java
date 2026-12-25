@@ -14,8 +14,9 @@ import java.util.stream.Collectors;
 /** 운동일지 엑셀의 열에 맞춘 일지 한 건의 입력칸. 적지 않은 칸은 빈 글이다. */
 record DiaryForm(Map<Field, String> values) {
     enum Field {
-        NAME("훈련명"), PLACE("장소"), WEATHER("날씨"), START("시작"), END("종료"), TYPE("훈련종류"),
-        DISTANCE("거리(km)"), WEIGHT("체중(kg)"), SHOES("신발"), FEATURE("특징");
+        NAME("운동명"), PLACE("장소"), WEATHER("날씨"), START("시작"), END("종료"), TYPE("훈련종류"),
+        DISTANCE("거리(km)"), WEIGHT("체중(kg)"), HEART("심박수"), SHOES("신발"), FEATURE("특징"),
+        CLUB("소속"), NOTICE("공지"), NOTICE_KIND("공지내용");
 
         final String label;
 
@@ -26,8 +27,13 @@ record DiaryForm(Map<Field, String> values) {
 
     static final DiaryForm EMPTY = new DiaryForm(Map.of());
     static final List<String> WEATHERS = List.of("맑음", "구름 조금", "흐림", "안개", "비", "소나기", "눈", "강풍");
-    static final List<String> TYPES = List.of("등산", "걷기", "달리기", "자전거", "기타");
-    static final List<String> FEATURES = List.of("일반");
+    static final List<String> TYPES = List.of("등산", "걷기", "조깅", "지속", "인터벌", "달리기", "대체훈련", "자전거", "기타");
+    static final List<String> FEATURES = List.of("일반", "정기산행", "교육산행");
+    static final List<String> CLUBS = List.of("개인", "천지", "행산", "(행산)", "그린");
+    static final List<String> NOTICES = List.of("공지", "비공지");
+    static final List<String> NOTICE_KINDS = List.of("비공지", "야등", "근교", "원정", "해외원정");
+    /** 운동명으로 정해지지만 직접 고칠 수도 있는 칸. 정해지는 값과 다를 때만 저장한다. */
+    static final List<Field> DERIVED = List.of(Field.CLUB, Field.NOTICE, Field.NOTICE_KIND);
 
     private static final Pattern TIME = Pattern.compile("(\\d{1,2}):(\\d{2})(?::(\\d{2}))?|(\\d{2})(\\d{2})(\\d{2})?");
     private static final DateTimeFormatter MINUTES = DateTimeFormatter.ofPattern("HH:mm");
@@ -36,7 +42,7 @@ record DiaryForm(Map<Field, String> values) {
     DiaryForm {
         Map<Field, String> kept = new EnumMap<>(Field.class);
         values.forEach((field, value) -> {
-            String clean = value.replaceAll("\\s+", " ").strip();
+            String clean = value.replaceAll("[\u200B\uFEFF]", "").replaceAll("\\s+", " ").strip();
             if (!clean.isEmpty()) kept.put(field, clean);
         });
         values = Collections.unmodifiableMap(kept);
@@ -65,7 +71,7 @@ record DiaryForm(Map<Field, String> values) {
         return new DiaryForm(next);
     }
 
-    /** 거리나 체중에 적힌 수. 적지 않았거나 수가 아니면 NaN. */
+    /** 거리, 체중, 심박수에 적힌 수. 적지 않았거나 수가 아니면 NaN. */
     double number(Field field) {
         String value = get(field).replace(",", "");
         return value.matches("\\d+(\\.\\d*)?|\\.\\d+") ? Double.parseDouble(value) : Double.NaN;
@@ -89,7 +95,7 @@ record DiaryForm(Map<Field, String> values) {
         if (get(field).isEmpty()) return false;
         return switch (field) {
             case START, END -> time(field) == null;
-            case DISTANCE, WEIGHT -> Double.isNaN(number(field));
+            case DISTANCE, WEIGHT, HEART -> Double.isNaN(number(field));
             default -> false;
         };
     }
@@ -99,22 +105,29 @@ record DiaryForm(Map<Field, String> values) {
         return (field == Field.END ? SECONDS : MINUTES).format(time);
     }
 
-    /** 훈련명 머리말로 정해지는 소속. 엑셀 K열 수식과 같다. */
-    String club() {
-        for (String club : List.of("천지", "행산", "(행산)", "그린")) if (get(Field.NAME).startsWith(club)) return club;
-        return "개인";
+    /** 운동명으로 정해지는 값. 엑셀의 소속, 공지, 공지내용 열 수식과 같다. */
+    String derived(Field field) {
+        String name = get(Field.NAME);
+        if (name.isEmpty()) return "";
+        return switch (field) {
+            case CLUB -> List.of("천지", "행산", "(행산)", "그린").stream().filter(name::startsWith).findFirst().orElse("개인");
+            case NOTICE -> List.of("천지 공지", "행산 공지", "(행산) 공지").stream().anyMatch(name::startsWith) ? "공지" : "비공지";
+            case NOTICE_KIND -> List.of("야등", "근교", "원정").stream().filter(name::contains).findFirst()
+                    .orElse(name.contains("해외") ? "해외원정" : "비공지");
+            default -> "";
+        };
     }
 
-    /** 엑셀 L열 수식과 같다. */
-    String notice() {
-        for (String head : List.of("천지 공지", "행산 공지", "(행산) 공지")) if (get(Field.NAME).startsWith(head)) return "공지";
-        return "비공지";
+    /** 직접 적은 값, 없으면 운동명으로 정해지는 값. */
+    String shown(Field field) {
+        return get(field).isEmpty() ? derived(field) : get(field);
     }
 
-    /** 엑셀 M열 수식과 같다. */
-    String noticeKind() {
-        for (String kind : List.of("야등", "근교", "원정")) if (get(Field.NAME).contains(kind)) return kind;
-        return get(Field.NAME).contains("해외") ? "해외원정" : "비공지";
+    /** 정해지는 값과 같은 칸은 비워, 운동명을 고치면 따라 바뀌게 한다. */
+    DiaryForm withoutDerived() {
+        DiaryForm form = this;
+        for (Field field : DERIVED) if (get(field).equals(derived(field))) form = form.with(field, "");
+        return form;
     }
 
     /** 한 줄에 "칸 이름: 값" 하나씩 적는다. */
@@ -125,6 +138,7 @@ record DiaryForm(Map<Field, String> values) {
     static DiaryForm read(String text) {
         Map<Field, String> values = new EnumMap<>(Field.class);
         for (String line : text.lines().toList()) {
+            if (line.startsWith("훈련명: ")) values.put(Field.NAME, line.substring(5)); // 0.1.5에서 쓰던 이름
             for (Field field : Field.values()) {
                 if (line.startsWith(field.label + ": ")) values.put(field, line.substring(field.label.length() + 2));
             }

@@ -20,6 +20,7 @@ import java.util.stream.Stream;
  *
  * <pre>
  * 저장 폴더/2026-05-03/diary.txt       경로에 딸리지 않은 하루 일기
+ * 저장 폴더/2026-05-03/note-2.txt      GPX 없는 일지가 하루에 더 있을 때
  * 저장 폴더/2026-05-03/북한산.gpx
  * 저장 폴더/2026-05-03/북한산.gpx.txt  그 경로의 일지
  * 저장 폴더/2026-05-03/places.txt      하루 일기에 찍어 둔 위치
@@ -77,6 +78,7 @@ public final class DiaryStore {
         List<Path> tracks = trackFiles(date);
         if (tracks.size() != 1 || Files.exists(ownText(tracks.get(0)))
                 || Files.exists(ownForm(tracks.get(0)))) return null;
+        if (!notes(date).isEmpty()) return null; // 여러 일지 가운데 어느 것이 이 경로의 것인지 알 수 없다.
         if (Files.exists(dir(date).resolve(PLACES_FILE))) return null; // 위치를 찍은 일기는 GPX와 별개의 일지다.
         boolean written = Files.exists(dir(date).resolve(DIARY_FILE)) || Files.exists(dir(date).resolve(DIARY_FORM));
         return written ? tracks.get(0) : null;
@@ -89,6 +91,55 @@ public final class DiaryStore {
         Path text = dir(date).resolve(DIARY_FILE), form = dir(date).resolve(DIARY_FORM);
         if (Files.exists(form)) Files.move(form, ownForm(owner));
         if (Files.exists(text)) Files.move(text, ownText(owner));
+    }
+
+    static boolean isNote(Path file) {
+        return file.getFileName().toString().matches("note-\\d+");
+    }
+
+    /** GPX 없이 쓴 일지 가운데 하루 일기 다음의 것들. 글과 입력칸 파일의 앞부분 이름이며 그 자체는 파일이 아니다. */
+    public List<Path> notes(LocalDate date) throws IOException {
+        return files(dir(date), f -> f.getFileName().toString().matches("note-\\d+\\.(txt|form)")).stream()
+                .map(f -> f.resolveSibling(f.getFileName().toString().replaceFirst("\\..*", ""))).distinct()
+                .sorted(Comparator.comparingInt(DiaryStore::noteNumber)).toList();
+    }
+
+    private static int noteNumber(Path note) {
+        return Integer.parseInt(note.getFileName().toString().substring(5));
+    }
+
+    List<Track> noteTracks(LocalDate date) throws IOException {
+        List<Track> result = new ArrayList<>();
+        for (Path note : notes(date)) result.add(new Track(note, null, readText(date, note), readForm(date, note)));
+        return result;
+    }
+
+    /** 그날의 모든 일지. 하루 일기는 file이 null이다. */
+    List<Track> journals(LocalDate date) throws IOException {
+        List<Track> result = new ArrayList<>(tracks(date));
+        Track diary = new Track(null, null, readText(date), readForm(date, null));
+        if (!diary.text().isBlank() || !diary.form().isEmpty()) result.add(diary);
+        result.addAll(noteTracks(date));
+        return result;
+    }
+
+    /** GPX 없는 일지를 더한다. 있던 일지는 건드리지 않는다. */
+    void addJournal(LocalDate date, String text, DiaryForm form) throws IOException {
+        settleOwner(date);
+        Path note = null;
+        if (!readText(date).isBlank() || !readForm(date, null).isEmpty()) {
+            List<Path> notes = notes(date);
+            int number = notes.isEmpty() ? 2 : noteNumber(notes.get(notes.size() - 1)) + 1;
+            note = dir(date).resolve("note-" + number);
+        }
+        writeText(date, note, text);
+        writeForm(date, note, form);
+    }
+
+    /** 기록이 있는 날짜를 이른 순서로 늘어놓는다. */
+    List<LocalDate> dates() throws IOException {
+        return files(root, Files::isDirectory).stream().map(d -> d.getFileName().toString())
+                .filter(name -> name.matches("\\d{4}-(0\\d|1[0-2])-([0-2]\\d|3[01])")).map(LocalDate::parse).toList();
     }
 
     /** 일지의 입력칸. track이 null이면 하루 일기. */
@@ -142,12 +193,17 @@ public final class DiaryStore {
             return;
         }
         settleOwner(date);
+        if (isNote(track) && text.isBlank()) {
+            Files.deleteIfExists(ownText(track));
+            deleteIfEmpty(dir(date));
+            return;
+        }
         // 비운 일지도 빈 파일로 남겨, 하루 일기가 이 경로의 일지로 잘못 이어지지 않게 한다.
         write(ownText(track), text);
     }
 
     /** 저장 도중 문제가 생겨도 기존 일기가 남도록 임시 파일에 쓴 뒤 바꾼다. */
-    private static void write(Path file, String text) throws IOException {
+    static void write(Path file, String text) throws IOException {
         Files.createDirectories(file.getParent());
         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
         Files.writeString(temp, text);
@@ -248,6 +304,37 @@ public final class DiaryStore {
         if (target == null) return null;
         cache.put(target, summary);
         return target;
+    }
+
+    /** 있던 일지에 GPX를 넣거나, GPX 일지를 다른 날짜로 옮긴다. 옮긴 날짜에 있던 일지는 건드리지 않는다.
+     *  @param journal 원래 일지. 하루 일기면 null
+     *  @param source  넣을 GPX. journal이 GPX면 그 파일
+     *  @return 보관한 파일. 같은 GPX가 그 날짜에 이미 있으면 null이고 아무것도 바꾸지 않는다. */
+    Path attachTrack(LocalDate from, Path journal, LocalDate to, Path source, TrackSummary summary) throws IOException {
+        settleOwner(from);
+        String text = readText(from, journal);
+        DiaryForm form = readForm(from, journal);
+        Path file = addTrack(to, source, summary);
+        if (file == null) return null;
+        // settleOwner를 거치면 옮긴 날짜의 하루 일기가 이 경로의 일지로 바뀌므로 곧바로 쓴다.
+        write(ownText(file), text);
+        if (!form.isEmpty()) write(ownForm(file), form.write());
+        if (journal == null) {
+            List<TrackPath.Place> places = places(from);
+            writeRoute(from, null); // 실제 기록이 생겼으므로 계산한 경로는 쓰지 않는다.
+            if (!from.equals(to) && !places.isEmpty() && places(to).isEmpty()) {
+                writePlaces(to, places);
+                writePlaces(from, List.of());
+            }
+        }
+        Files.deleteIfExists(journal == null ? dir(from).resolve(DIARY_FILE) : ownText(journal));
+        Files.deleteIfExists(journal == null ? dir(from).resolve(DIARY_FORM) : ownForm(journal));
+        if (journal != null && !isNote(journal)) {
+            Files.deleteIfExists(journal);
+            cache.remove(journal);
+        }
+        deleteIfEmpty(dir(from));
+        return file;
     }
 
     public List<Path> photos(LocalDate date) throws IOException {
