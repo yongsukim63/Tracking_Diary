@@ -71,7 +71,9 @@ class TrackingDiaryTest {
                 ▶ 산 행 지 : 계획
                 ▶ 거 리 : 약 1.1 km (GPS 오차포함)
                 ▶ 신 발 :\s
-                ▶ 발 자 취 :\s""", DiaryWriter.draft(t, LocalDate.of(2026, 11, 20), SEOUL));
+                ▶ 발 자 취 :\s
+                ▶ 후 기
+                """, DiaryWriter.draft(t, LocalDate.of(2026, 11, 20), SEOUL));
     }
 
     private static String wpt(double lat, String name, String time) {
@@ -94,8 +96,13 @@ class TrackingDiaryTest {
                 ▶ 산 행 자(존칭생략) :\s
                 ▶ 산 행 지 : 봉수지맥1구간(광성3리종점~주차장)
                 ▶ 거 리 : 약 11.1 km (GPS 오차포함)
+                ▶ 최고고도 : 370m
+                ▶ 최소고도 : 100m
+                ▶ 오르내림 : +270m -270m
                 ▶ 신 발 :\s
-                ▶ 발 자 취 : 광성3리종점 ~ 공덕고개 ~ 주차장(29번도로)""", draft);
+                ▶ 발 자 취 : 광성3리종점 ~ 공덕고개 ~ 주차장(29번도로)
+                ▶ 후 기
+                """, draft);
         assertEquals("봉수지맥1구간(광성3리종점~주차장)", new DayRecord(draft, List.of(), List.of()).headline());
     }
 
@@ -115,16 +122,195 @@ class TrackingDiaryTest {
 
         Path file = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
         TrackSummary t = GpxAnalyzer.analyze(file);
-        assertTrue(store.addTrack(day, file, t));
-        assertFalse(store.addTrack(day, file, t), "같은 파일은 한 번만");
+        assertNotNull(store.addTrack(day, file, t));
+        assertNull(store.addTrack(day, file, t), "같은 파일은 한 번만");
         gpx("<trk><trkseg>" + pt(38, "1", "") + "</trkseg></trk>");
-        assertTrue(store.addTrack(day, file, t), "이름이 같아도 내용이 다르면 보관");
+        assertNotNull(store.addTrack(day, file, t), "이름이 같아도 내용이 다르면 보관");
         assertEquals(2, store.tracks(day).size());
 
         for (DiaryStore.Track track : store.tracks(day)) store.removeTrack(track.file());
         assertEquals("일기", store.readText(day));
         store.writeText(day, " ");
         assertFalse(Files.exists(store.root().resolve("2026-05-03")));
+    }
+
+    @Test
+    void keepsSeparateDiaryForEachTrack() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        Path file = gpx("<trk><name>오후</name><trkseg>" + pt(37, "1", "2026-05-03T05:00:00Z") + "</trkseg></trk>");
+        store.writeText(day, "먼저 쓴 글");
+        Path afternoon = store.addTrack(day, file, GpxAnalyzer.analyze(file));
+        assertEquals("먼저 쓴 글", store.readText(day, afternoon), "경로가 하나면 있던 글이 그 일지가 된다");
+        assertEquals("", store.readText(day));
+
+        file = gpx("<trk><name>오전</name><trkseg>" + pt(38, "1", "2026-05-03T00:00:00Z") + "</trkseg></trk>");
+        Path morning = store.addTrack(day, file, GpxAnalyzer.analyze(file));
+        assertEquals("먼저 쓴 글", store.readText(day, afternoon));
+        assertEquals("", store.readText(day, morning));
+        store.writeText(day, morning, "오전 글");
+        assertEquals(List.of("오전 글", "먼저 쓴 글"), store.tracks(day).stream().map(DiaryStore.Track::text).toList(),
+                "출발한 순서");
+        assertEquals("오전 글 외 1개", new DayRecord("", store.tracks(day), List.of()).headline());
+
+        store.writeText(day, afternoon, "");
+        store.removeTrack(morning);
+        assertEquals("오전 글", store.readText(day), "경로를 지워도 글은 남는다");
+        assertEquals("", store.readText(day, afternoon), "지운 경로의 글이 다른 일지로 가지 않는다");
+    }
+
+    @Test
+    void storesPlacesForDiaryWithoutTrack() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        List<TrackPath.Place> places = List.of(new TrackPath.Place("백운대", 37.658611, 126.977778),
+                new TrackPath.Place("우이동 입구", -12.5, -70.25));
+        store.writePlaces(day, places);
+        assertEquals(places, store.places(day));
+        assertEquals("백운대", new DayRecord("", List.of(), List.of(), places, null).headline());
+        assertTrue(DiaryWriter.template(day, places, null).contains("▶ 산 행 지 : 백운대\n"));
+        assertTrue(DiaryWriter.template(day, places, null).contains("▶ 발 자 취 : 백운대 ~ 우이동 입구\n"));
+
+        store.writeText(day, "GPX 없는 글");
+        Path file = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
+        Path track = store.addTrack(day, file, GpxAnalyzer.analyze(file));
+        assertEquals("GPX 없는 글", store.readText(day), "위치를 찍은 일기는 나중에 넣은 GPX와 섞이지 않는다");
+        assertEquals("", store.readText(day, track));
+
+        store.removeTrack(track);
+        store.writeText(day, "");
+        store.writePlaces(day, List.of());
+        assertFalse(Files.exists(store.root().resolve("2026-05-03")));
+    }
+
+    @Test
+    void derivesClubAndNoticeLikeSpreadsheet() {
+        String[][] rows = {{"청계산 일출산행", "개인", "비공지", "비공지"},
+                {"행산 공지 해외 킬리만자로 마차메루트 1일차", "행산", "공지", "해외원정"},
+                {"(행산) 공지 해외 킬리만자로 마차메루트 2일차", "(행산)", "공지", "해외원정"},
+                {"천지 야등 관악산", "천지", "비공지", "야등"}};
+        for (String[] row : rows) {
+            DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, row[0]);
+            assertEquals(List.of(row[1], row[2], row[3]), List.of(form.club(), form.notice(), form.noticeKind()), row[0]);
+        }
+    }
+
+    @Test
+    void movesFormValuesIntoDiaryText() {
+        DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.START, "0536").with(DiaryForm.Field.END, "10:27:30")
+                .with(DiaryForm.Field.DISTANCE, "8.89").with(DiaryForm.Field.SHOES, "잠발란 $1")
+                .with(DiaryForm.Field.WEIGHT, "70kg");
+        assertTrue(form.invalid(DiaryForm.Field.WEIGHT));
+        assertEquals(form, DiaryForm.read(form.write()));
+        String text = DiaryWriter.syncAll(DiaryWriter.template(LocalDate.of(2024, 1, 1), List.of(), null), form);
+        assertTrue(text.contains("▶ 산행시간 : 05:36~10:27(4시간 51분)\n"));
+        assertTrue(text.contains("▶ 거 리 : 약 8.89 km\n"));
+        assertTrue(text.contains("▶ 신 발 : 잠발란 $1\n"));
+        assertEquals("양식 없는 글", DiaryWriter.syncAll("양식 없는 글", form));
+        DiaryForm night = form.with(DiaryForm.Field.START, "22:00").with(DiaryForm.Field.END, "3:00");
+        assertTrue(DiaryWriter.sync(text, night, DiaryForm.Field.END).contains("22:00~03:00(5시간)"));
+        assertEquals(text, DiaryWriter.sync(text, form.with(DiaryForm.Field.END, "10:"), DiaryForm.Field.END), "적는 중인 시각");
+        assertEquals("8.89", form.fill(DiaryForm.EMPTY.with(DiaryForm.Field.DISTANCE, "9.5")).get(DiaryForm.Field.DISTANCE));
+    }
+
+    @Test
+    void keepsFormWithItsDiary() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        DiaryForm first = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "먼저 적음").with(DiaryForm.Field.SHOES, "아쿠")
+                .with(DiaryForm.Field.DISTANCE, "8.5");
+        store.writeForm(day, null, first);
+        assertEquals(8500, new DayRecord("", List.of(), List.of(), List.of(), null, first).distanceM(), 0.01);
+        Path file = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
+        Path a = store.addTrack(day, file, GpxAnalyzer.analyze(file));
+        assertEquals(first, store.readForm(day, a), "글 없이 칸만 적은 일기도 첫 GPX의 일지가 된다");
+        assertEquals(DiaryForm.EMPTY, store.readForm(day, null));
+        gpx("<trk><trkseg>" + pt(38, "1", "") + "</trkseg></trk>");
+        Path b = store.addTrack(day, file, GpxAnalyzer.analyze(file));
+        store.writeForm(day, b, first.with(DiaryForm.Field.DISTANCE, "1.5"));
+        assertEquals(first, store.readForm(day, a));
+        assertEquals("먼저 적음 외 1개", new DayRecord("", store.tracks(day), List.of()).headline());
+
+        ShoeStore shoes = new ShoeStore(store.root());
+        List<ShoeStore.Shoe> list = List.of(new ShoeStore.Shoe("아쿠", "2024-01-01", true, "창갈이"),
+                new ShoeStore.Shoe("잠발란", "", false, ""));
+        shoes.save(list);
+        assertEquals(list, shoes.load());
+        assertEquals(new ShoeStore.Usage(10, 2), shoes.usage().get("아쿠"));
+
+        store.removeTrack(b);
+        store.removeTrack(a);
+        assertEquals("1.5", store.readForm(day, null).get(DiaryForm.Field.DISTANCE));
+        assertTrue(store.readText(day).contains("거리(km): 8.5"), "칸이 겹치면 글로 남긴다");
+    }
+
+    @Test
+    void joinsPlacesIntoRoute() throws IOException {
+        List<TrackPath.Place> places = List.of(new TrackPath.Place("A&B", 37, 127), new TrackPath.Place("정상", 37.01, 127));
+        assertEquals("https://brouter.de/brouter?lonlats=127.000000%2C37.000000%7C127.000000%2C37.010000"
+                + "&profile=hiking-mountain&alternativeidx=0&format=gpx", Router.address(places, Router.Way.HIKING).toString());
+        String body = "<gpx><trk><name>brouter_0</name><trkseg><trkpt lon=\"127.0\" lat=\"37.0\"><ele>1</ele></trkpt>"
+                + "<trkpt lon=\"127.0\" lat=\"37.01\"><ele>90</ele></trkpt></trkseg></trk></gpx>";
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        String gpx = Router.withDate(Router.finish(200, body, places, Router.Way.HIKING), day, SEOUL);
+        assertTrue(gpx.contains("<metadata><time>2026-05-03T03:00:00Z</time></metadata>"), "일지 날짜가 들어간다");
+
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        store.writePlaces(day, places);
+        assertNull(store.route(day));
+        store.writeRoute(day, gpx);
+        TrackSummary route = store.route(day).summary();
+        assertEquals("A&B ~ 정상", route.name());
+        assertFalse(route.hasTime(), "지나간 시각은 지어내지 않는다");
+        assertEquals(Activity.HIKING, route.activity());
+        assertEquals(1112, route.distanceM(), 1);
+        assertEquals(List.of(), store.tracks(day), "가져온 GPX와 섞이지 않는다");
+        assertTrue(DiaryWriter.template(day, places, route).contains("▶ 거 리 : 약 1.1 km (지도 경로 기준)"));
+
+        String written = "▶ 산 행 일 : 2026.05.03.(일)\n▶ 산행시간 : 09:00~15:30\n▶ 거 리 : 약 12.3 km\n▶ 신 발 : ";
+        store.writeText(day, written);
+        store.writeRoute(day, gpx);
+        assertEquals(written, store.readText(day), "경로를 만들어도 적은 글은 그대로다");
+        assertEquals(12300, new DayRecord(written, List.of(), List.of(), places, store.route(day)).distanceM(), 0.01);
+        assertEquals(1112, new DayRecord("▶ 거 리 : \n▶ 신 발 : 3 km", List.of(), List.of(), places, store.route(day))
+                .distanceM(), 1, "거리를 적지 않았으면 계산한 거리");
+        assertTrue(DiaryWriter.hasForm(written));
+        assertFalse(DiaryWriter.hasForm("그냥 쓴 글"));
+
+        store.writePlaces(day, List.of(new TrackPath.Place("새 이름", 37, 127), places.get(1)));
+        assertNotNull(store.route(day), "이름만 바꾸면 경로는 남는다");
+        store.writePlaces(day, List.of(places.get(1), places.get(0)));
+        assertNull(store.route(day), "순서가 바뀌면 경로를 지운다");
+
+        assertThrows(IOException.class, () -> Router.finish(400, "to-position not mapped", places, Router.Way.HIKING));
+        IOException far = assertThrows(IOException.class, () -> Router.finish(200, body,
+                List.of(places.get(0), new TrackPath.Place("바다", 36, 130)), Router.Way.HIKING));
+        assertTrue(far.getMessage().contains("바다"));
+    }
+
+    @Test
+    void keepsPlacesOutOfDiaryOwnedByTrack() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        store.writeText(day, "산행 글");
+        Path file = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
+        Path track = store.addTrack(day, file, GpxAnalyzer.analyze(file));
+        store.writePlaces(day, List.of(new TrackPath.Place("다른 곳", 37, 127)));
+        assertEquals("산행 글", store.readText(day, track));
+        assertEquals("", store.readText(day));
+    }
+
+    @Test
+    void keepsOldSharedDiaryWhenDayHasSeveralTracks() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        Path dir = Files.createDirectories(store.root().resolve(day.toString()));
+        for (String name : List.of("a.gpx", "b.gpx")) {
+            Files.copy(gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>"), dir.resolve(name));
+        }
+        Files.writeString(dir.resolve("diary.txt"), "예전 글");
+        assertEquals("예전 글", store.readText(day));
+        assertEquals(List.of("", ""), store.tracks(day).stream().map(DiaryStore.Track::text).toList());
     }
 
     private Path photo(String name, int w, int h, int orientation) throws IOException {

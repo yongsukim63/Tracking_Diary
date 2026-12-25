@@ -7,27 +7,33 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridLayout;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
+import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -52,32 +58,50 @@ final class DiaryPanel extends JPanel {
             g.dispose();
         }
     };
+    private final FormPanel form;
     private final UndoManager undo = new UndoManager();
     private final PhotoStrip photos;
     private final RouteView routeView = new RouteView();
     private final JPanel trackList = new JPanel();
+    /** 하루에 일지가 여럿일 때 고르는 버튼. */
+    private final JPanel tabs = new JPanel(new GridLayout(0, 2, 6, 6));
+    private final Consumer<Path> onSelectDiary;
+    /** GPX 없이 쓰는 일지에만 나오는 위치 칸과 양식 버튼. */
+    private final JPanel placeRow = new JPanel(new BorderLayout(8, 0));
+    private final JLabel placeNames = new JLabel();
+    private final JButton placeButton = new JButton();
+    private final JButton templateButton = new JButton("산행기 양식 넣기");
     private final Consumer<DiaryStore.Track> onRemove;
     private final Consumer<List<DiaryStore.Track>> onOpenMap;
     private List<DiaryStore.Track> tracks = List.of();
+    /** 사진을 지도에서 볼 때 함께 그릴 경로. */
+    private List<DiaryStore.Track> photoTracks = List.of();
     private boolean loading;
 
-    DiaryPanel(Runnable onEdit, Consumer<DiaryStore.Track> onRemove,
-               Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto) {
-        super(new BorderLayout(0, 12));
+    /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
+    DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove,
+               Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
+               Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes) {
+        super(new BorderLayout(0, 8));
+        form = new FormPanel(field -> {
+            syncText(field);
+            onEdit.run();
+        }, onManageShoes);
+        this.onSelectDiary = onSelectDiary;
         this.onRemove = onRemove;
         this.onOpenMap = onOpenMap;
         setBackground(Theme.PANEL);
         setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 1, 0, 0, Theme.LINE),
-                BorderFactory.createEmptyBorder(18, 20, 14, 20)));
-        setPreferredSize(new Dimension(400, 640));
+                BorderFactory.createEmptyBorder(18, 20, 14, 6)));
+        setPreferredSize(new Dimension(430, 860));
 
         title.setFont(Theme.font(Font.BOLD, 20));
         title.setForeground(Theme.TEXT);
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
         routeView.setAlignmentX(Component.LEFT_ALIGNMENT);
         routeView.setToolTipText("클릭하면 지도에서 봅니다");
-        onClick(routeView, () -> onOpenMap.accept(tracks));
+        onClick(routeView, () -> onOpenMap.accept(routeView.tracks));
         trackList.setLayout(new BoxLayout(trackList, BoxLayout.Y_AXIS));
         trackList.setOpaque(false);
         trackList.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -89,10 +113,29 @@ final class DiaryPanel extends JPanel {
         top.add(Box.createVerticalStrut(12));
         top.add(routeView);
         top.add(trackList);
-        photos = new PhotoStrip(onAddPhotos, () -> onOpenMap.accept(tracks), onOpenPhoto);
+        placeNames.putClientProperty("html.disable", true);
+        placeNames.setFont(Theme.font(Font.PLAIN, 13));
+        placeButton.setFont(Theme.font(Font.PLAIN, 12));
+        placeButton.setToolTipText("지도를 클릭해 다녀온 곳을 기록합니다");
+        placeButton.addActionListener(e -> onEditPlaces.run());
+        placeRow.setOpaque(false);
+        placeRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        placeRow.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
+        placeRow.add(placeNames, BorderLayout.CENTER);
+        placeRow.add(placeButton, BorderLayout.EAST);
+        top.add(placeRow);
+        photos = new PhotoStrip(onAddPhotos, () -> onOpenMap.accept(photoTracks), onOpenPhoto);
         photos.setAlignmentX(Component.LEFT_ALIGNMENT);
         top.add(photos);
-        add(top, BorderLayout.NORTH);
+        Body body = new Body();
+        body.add(top, BorderLayout.NORTH);
+        JScrollPane page = new JScrollPane(body, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        page.setBorder(null);
+        page.setOpaque(false);
+        page.getViewport().setOpaque(false);
+        page.getVerticalScrollBar().setUnitIncrement(16);
+        add(page, BorderLayout.CENTER);
 
         editor.setLineWrap(true);
         editor.setWrapStyleWord(true);
@@ -120,18 +163,100 @@ final class DiaryPanel extends JPanel {
         });
         JScrollPane scroll = new JScrollPane(editor);
         scroll.setBorder(BorderFactory.createLineBorder(Theme.LINE));
+        scroll.setPreferredSize(new Dimension(100, 230)); // 창이 낮으면 이 높이를 지키고 전체를 스크롤한다.
+        // 글이 짧아 안에서 굴릴 것이 없으면 휠로 전체를 굴린다.
+        scroll.addMouseWheelListener(e -> {
+            if (!scroll.getVerticalScrollBar().isShowing()) page.dispatchEvent(SwingUtilities.convertMouseEvent(scroll, e, page));
+        });
         JLabel heading = new JLabel("일기");
         heading.setFont(Theme.font(Font.BOLD, 14));
         heading.setForeground(Theme.TEXT);
         JPanel writing = new JPanel(new BorderLayout(0, 6));
         writing.setOpaque(false);
-        writing.add(heading, BorderLayout.NORTH);
+        tabs.setOpaque(false);
+        JPanel choice = new JPanel(new BorderLayout(0, 6));
+        choice.setOpaque(false);
+        templateButton.setFont(Theme.font(Font.PLAIN, 12));
+        templateButton.setToolTipText("산행일과 찍어 둔 위치를 채운 산행기 양식을 글 끝에 넣습니다");
+        templateButton.addActionListener(e -> {
+            if (!isEditable()) return;
+            onTemplate.run();
+            startWriting();
+        });
+        JPanel headingRow = new JPanel(new BorderLayout());
+        headingRow.setOpaque(false);
+        headingRow.add(heading, BorderLayout.WEST);
+        headingRow.add(templateButton, BorderLayout.EAST);
+        choice.add(headingRow, BorderLayout.NORTH);
+        choice.add(tabs, BorderLayout.CENTER);
+        choice.add(form, BorderLayout.SOUTH);
+        writing.add(choice, BorderLayout.NORTH);
         writing.add(scroll, BorderLayout.CENTER);
-        add(writing, BorderLayout.CENTER);
+        body.add(writing, BorderLayout.CENTER);
 
         status.setFont(Theme.font(Font.PLAIN, 12));
         status.setForeground(Theme.MUTED);
         add(status, BorderLayout.SOUTH);
+    }
+
+    /** 창이 높으면 일기 칸을 늘려 채우고, 낮으면 스크롤되는 본문. */
+    private static final class Body extends JPanel implements Scrollable {
+        Body() {
+            super(new BorderLayout(0, 12));
+            setOpaque(false);
+            setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 14));
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+            return visible.height - 40;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return getParent().getHeight() > getPreferredSize().height;
+        }
+    }
+
+    /** 고친 입력칸을 산행기 양식의 같은 줄에도 적는다. */
+    private void syncText(DiaryForm.Field field) {
+        String old = editor.getText(), next = DiaryWriter.sync(old, form.form(), field);
+        if (next.equals(old)) return;
+        // 바뀐 부분만 갈아 끼워 커서와 되돌리기를 지킨다.
+        int from = 0, oldEnd = old.length(), nextEnd = next.length();
+        while (from < oldEnd && from < nextEnd && old.charAt(from) == next.charAt(from)) from++;
+        while (oldEnd > from && nextEnd > from && old.charAt(oldEnd - 1) == next.charAt(nextEnd - 1)) {
+            oldEnd--;
+            nextEnd--;
+        }
+        editor.replaceRange(next.substring(from, nextEnd), from, oldEnd);
+    }
+
+    DiaryForm form() {
+        return form.form();
+    }
+
+    void showForm(DiaryForm value, List<String> shoes) {
+        form.show(value, shoes, isEditable());
+    }
+
+    void setShoes(List<String> names) {
+        form.setShoes(names, form().get(DiaryForm.Field.SHOES));
     }
 
     private void bind(String key, Runnable action) {
@@ -179,15 +304,55 @@ final class DiaryPanel extends JPanel {
         editor.setCaretPosition(editor.getDocument().getLength());
     }
 
-    void showRecord(DayRecord record) {
+    /** @param selected 편집 중인 일지의 GPX 파일. 하루 일기면 null이고 그날 경로를 모두 그린다. */
+    void showRecord(DayRecord record, Path selected) {
         tracks = record.tracks();
-        routeView.tracks = record.summaries();
+        routeView.tracks = record.allTracks().stream()
+                .filter(t -> t.summary() != null && (selected == null || t.file().equals(selected))).toList();
         routeView.setVisible(!routeView.tracks.isEmpty());
         trackList.removeAll();
-        for (DiaryStore.Track track : record.tracks()) trackList.add(trackRow(track));
+        tabs.removeAll();
+        photoTracks = record.allTracks();
+        ButtonGroup group = new ButtonGroup();
+        for (int i = 0; i < tracks.size(); i++) {
+            DiaryStore.Track track = tracks.get(i);
+            String number = tracks.size() > 1 ? (i + 1) + ". " : "";
+            trackList.add(trackRow(track, number));
+            String name = track.summary() == null ? track.file().getFileName().toString() : track.summary().name();
+            addTab(group, number + name, track.file(), selected);
+        }
+        if (selected == null || !record.text().isBlank() || !record.places().isEmpty()
+                || !record.form().isEmpty()) addTab(group, "하루 일기", null, selected);
+        tabs.setVisible(tabs.getComponentCount() > 1);
+        showPlaces(record.places(), record.route() == null ? null : record.route().summary());
+        placeRow.setVisible(selected == null);
+        templateButton.setVisible(selected == null);
         photos.show(record.photos());
         revalidate();
         repaint();
+    }
+
+    private void showPlaces(List<TrackPath.Place> places, TrackSummary route) {
+        String names = String.join(", ", places.stream().map(TrackPath.Place::name).toList());
+        placeNames.setText(places.isEmpty() ? "기록한 위치 없음"
+                : (route == null ? "위치: " : "이은 경로 " + DiaryWriter.distance(route.distanceM()) + ": ") + names);
+        placeNames.setToolTipText(places.isEmpty() ? null : names);
+        placeNames.setForeground(places.isEmpty() ? Theme.MUTED : Theme.TEXT);
+        placeButton.setText(places.isEmpty() ? "지도에서 위치 찍기" : "위치 보기·고치기");
+        placeRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, placeRow.getPreferredSize().height));
+    }
+
+    private void addTab(ButtonGroup group, String text, Path track, Path selected) {
+        JToggleButton tab = new JToggleButton();
+        tab.putClientProperty("html.disable", true);
+        tab.setText(text);
+        tab.setToolTipText(text);
+        tab.setFont(Theme.font(Font.PLAIN, 12));
+        tab.setPreferredSize(new Dimension(100, tab.getPreferredSize().height)); // 긴 이름은 줄여서 보여 준다.
+        tab.setSelected(Objects.equals(track, selected));
+        tab.addActionListener(e -> onSelectDiary.accept(track));
+        group.add(tab);
+        tabs.add(tab);
     }
 
     private static void onClick(JComponent component, Runnable action) {
@@ -200,7 +365,7 @@ final class DiaryPanel extends JPanel {
         });
     }
 
-    private JComponent trackRow(DiaryStore.Track track) {
+    private JComponent trackRow(DiaryStore.Track track, String number) {
         TrackSummary t = track.summary();
         String text;
         if (t == null) {
@@ -210,7 +375,7 @@ final class DiaryPanel extends JPanel {
             if (!t.elapsed().isZero()) text += "  " + DiaryWriter.duration(t.elapsed());
             if (t.maxEle() != null) text += "  상승 " + Math.round(t.ascentM()) + "m";
         }
-        JLabel label = new JLabel(text);
+        JLabel label = new JLabel(number + text);
         label.putClientProperty("html.disable", true);
         label.setFont(Theme.font(Font.PLAIN, 13));
         label.setForeground(Theme.TEXT);
@@ -240,7 +405,7 @@ final class DiaryPanel extends JPanel {
     }
 
     private static final class RouteView extends JComponent {
-        List<TrackSummary> tracks = List.of();
+        List<DiaryStore.Track> tracks = List.of();
 
         RouteView() {
             setPreferredSize(new Dimension(360, 150));
@@ -256,7 +421,7 @@ final class DiaryPanel extends JPanel {
             g.fillRect(0, 0, getWidth(), getHeight());
             g.setColor(Theme.LINE);
             g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
-            Theme.paintRoutes(g, tracks, new Rectangle(18, 18, getWidth() - 36, getHeight() - 36), 2.8f, true);
+            Theme.paintRoutes(g, tracks.stream().map(DiaryStore.Track::summary).toList(), new Rectangle(18, 18, getWidth() - 36, getHeight() - 36), 2.8f, true);
             g.dispose();
         }
     }

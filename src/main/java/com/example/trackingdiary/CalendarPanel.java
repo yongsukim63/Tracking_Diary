@@ -112,15 +112,20 @@ final class CalendarPanel extends JComponent {
         return new Rectangle(cell.x + 14, cell.y + 36, cell.width - 28, cell.height - 36 - 30);
     }
 
-    /** 마우스가 경로 그림 위에 있는지. */
+    /** 마우스가 지도로 이어지는 경로나 핀 그림 위에 있는지. */
     private boolean onRoute(MouseEvent e) {
         for (int i = 0; i < weeks() * 7; i++) {
             if (!routeArea(cell(i)).contains(e.getPoint())) continue;
             LocalDate date = firstCell().plusDays(i);
             DayRecord record = date.getMonth() == selected.getMonth() ? records.get(date) : null;
-            return record != null && !record.summaries().isEmpty();
+            return record != null && (!record.summaries().isEmpty() || showsPin(record));
         }
         return false;
+    }
+
+    /** 경로도 사진도 없는 날에는 찍어 둔 위치를 핀으로 알린다. */
+    private static boolean showsPin(DayRecord record) {
+        return record.summaries().isEmpty() && record.photos().isEmpty() && !record.places().isEmpty();
     }
 
     @Override
@@ -181,14 +186,19 @@ final class CalendarPanel extends JComponent {
         DayRecord record = inMonth ? records.get(date) : null;
         if (record != null) {
             List<TrackSummary> tracks = record.summaries();
-            if (!tracks.isEmpty()) {
+            if (record.distanceM() > 0) {
                 g.setFont(Theme.font(Font.BOLD, 13));
                 String distance = DiaryWriter.distance(record.distanceM());
                 g.setColor(Theme.ACCENT);
                 g.drawString(distance, r.x + r.width - 9 - g.getFontMetrics().stringWidth(distance), r.y + 22);
-                Theme.paintRoutes(g, tracks, routeArea(r), 1.8f, false);
             }
+            if (!tracks.isEmpty()) Theme.paintRoutes(g, tracks, routeArea(r), 1.8f, false);
             paintPhoto(g, record, routeArea(r));
+            if (showsPin(record)) {
+                Rectangle area = routeArea(r);
+                double radius = Math.min(9, area.height / 3.5);
+                if (radius > 2) Theme.paintPin(g, area.getCenterX(), area.getCenterY() + radius * 1.5, radius);
+            }
             g.setFont(Theme.font(Font.PLAIN, 12));
             g.setColor(Theme.TEXT);
             g.drawString(fit(record.headline(), g.getFontMetrics(), r.width - 18), r.x + 10, r.y + r.height - 10);

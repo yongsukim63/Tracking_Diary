@@ -46,6 +46,13 @@ import javax.swing.Timer;
 
 /** 벡터 지도를 바탕에 깔고 그 위에 GPX 궤적과 사진을 그린다. 끌어서 옮기고 휠로 확대/축소한다. */
 final class MapView extends JComponent {
+    /** 지도에서 위치를 찍거나 찍어 둔 위치를 눌렀을 때 부른다. */
+    interface PlaceEditor {
+        void add(double lat, double lon);
+
+        void edit(int index, Point at);
+    }
+
     private record LabelKey(MapSource source, TileKey tile) {}
 
     private static final int TILE = 512;
@@ -59,6 +66,7 @@ final class MapView extends JComponent {
     private static final Color KILOMETER = new Color(0x4A5550);
     private static final int HOVER_RANGE = 14;
     private static final int PHOTO = 58;
+    private static final int PIN = 10;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final TileSource source;
@@ -97,6 +105,10 @@ final class MapView extends JComponent {
     private final Map<Path, BufferedImage> photoImages = new HashMap<>();
     private List<PhotoGroup> photoGroups = List.of();
 
+    private List<TrackPath.Place> places = List.of();
+    /** 위치를 찍을 수 있을 때만 있다. 보기만 할 때는 null. */
+    private PlaceEditor placeEditor;
+
     /** @param onHover 마우스가 가리키는 경로 위의 점. 경로에서 벗어나면 null
      *  @param onOpenPhoto 지도의 사진을 클릭하면 사진 목록과 그중 볼 순서를 넘긴다. */
     MapView(TileSource source, MapSettings settings, Consumer<Profile.Sample> onHover,
@@ -128,7 +140,9 @@ final class MapView extends JComponent {
             public void mouseMoved(MouseEvent e) {
                 Profile.Sample sample = sampleAt(e.getPoint());
                 if (sample != highlighted) onHover.accept(sample);
-                setCursor(Cursor.getPredefinedCursor(photoAt(e.getPoint()) == null ? Cursor.MOVE_CURSOR : Cursor.HAND_CURSOR));
+                boolean clickable = placeEditor != null && placeAt(e.getPoint()) >= 0 || photoAt(e.getPoint()) != null;
+                setCursor(Cursor.getPredefinedCursor(clickable ? Cursor.HAND_CURSOR
+                        : placeEditor != null ? Cursor.CROSSHAIR_CURSOR : Cursor.MOVE_CURSOR));
             }
 
             @Override
@@ -138,9 +152,15 @@ final class MapView extends JComponent {
 
             @Override
             public void mouseClicked(MouseEvent e) {
+                if (placeEditor != null && SwingUtilities.isLeftMouseButton(e) && placeAt(e.getPoint()) >= 0) {
+                    placeEditor.edit(placeAt(e.getPoint()), e.getPoint());
+                    return;
+                }
                 PhotoGroup group = SwingUtilities.isLeftMouseButton(e) ? photoAt(e.getPoint()) : null;
                 if (group != null) {
                     onOpenPhoto.accept(photos.stream().map(PhotoPin::file).toList(), photos.indexOf(group.pins.get(0)));
+                } else if (placeEditor != null) {
+                    if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 1) addPlaceAt(e.getPoint());
                 } else if (e.getClickCount() == 2) zoomBy(1, e.getPoint());
             }
 
@@ -176,10 +196,16 @@ final class MapView extends JComponent {
     }
 
     void setTracks(List<TrackPath> tracks) {
+        replaceTracks(tracks);
+        fit();
+    }
+
+    /** 위치와 배율은 그대로 두고 궤적만 바꾼다. */
+    void replaceTracks(List<TrackPath> tracks) {
         this.tracks = tracks;
         highlighted = null;
         shapeZoom = -1;
-        fit();
+        repaint();
     }
 
     /** 지도에 올릴 사진. 그림은 뒤에서 읽어 준비되는 대로 그린다. */
@@ -211,6 +237,39 @@ final class MapView extends JComponent {
         }.execute();
     }
 
+    /** @param editor 위치를 찍을 수 있게 하려면 넘긴다. 보기만 하면 null */
+    void setPlaces(List<TrackPath.Place> places, PlaceEditor editor) {
+        placeEditor = editor;
+        setCursor(Cursor.getPredefinedCursor(editor == null ? Cursor.MOVE_CURSOR : Cursor.CROSSHAIR_CURSOR));
+        updatePlaces(places);
+    }
+
+    void updatePlaces(List<TrackPath.Place> places) {
+        this.places = places;
+        repaint();
+    }
+
+    private void addPlaceAt(Point mouse) {
+        double x = centerX + (mouse.x - getWidth() / 2.0) / worldSize();
+        double y = centerY + (mouse.y - getHeight() / 2.0) / worldSize();
+        if (x < 0 || x > 1 || y < 0 || y > 1) return;
+        placeEditor.add(Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * y)))), x * 360 - 180);
+    }
+
+    private static Rectangle pinBox(Point2D tip) {
+        return new Rectangle((int) tip.getX() - PIN - 1, (int) tip.getY() - PIN * 3 - 1, PIN * 2 + 2, PIN * 3 + 3);
+    }
+
+    /** 마우스가 가리키는 위치 핀의 순서. 없으면 -1. */
+    private int placeAt(Point mouse) {
+        long left = Math.round(centerX * worldSize() - getWidth() / 2.0);
+        long top = Math.round(centerY * worldSize() - getHeight() / 2.0);
+        for (int i = places.size() - 1; i >= 0; i--) { // 나중에 그린 핀이 위에 있다.
+            if (pinBox(screen(places.get(i).lat(), places.get(i).lon(), left, top)).contains(mouse)) return i;
+        }
+        return -1;
+    }
+
     void removePhoto(Path file) {
         photos = photos.stream().filter(p -> !p.file().equals(file)).toList();
         photoImages.remove(file);
@@ -220,10 +279,11 @@ final class MapView extends JComponent {
     /** 모든 궤적이 보이도록 위치와 배율을 맞춘다. */
     void fit() {
         fitPending = getWidth() == 0 || getHeight() == 0;
-        if (fitPending || tracks.isEmpty() && photos.isEmpty()) return;
+        if (fitPending || tracks.isEmpty() && photos.isEmpty() && places.isEmpty()) return;
         List<double[]> points = new ArrayList<>();
         for (TrackPath t : tracks) t.segments().forEach(points::addAll);
         if (points.isEmpty()) for (PhotoPin p : photos) points.add(new double[] {p.lat(), p.lon()});
+        for (TrackPath.Place p : places) points.add(new double[] {p.lat(), p.lon()});
         double minX = 1, minY = 1, maxX = 0, maxY = 0;
         for (double[] p : points) {
             double x = TileKey.worldX(p[1]), y = TileKey.worldY(p[0]);
@@ -304,6 +364,9 @@ final class MapView extends JComponent {
             paintNotice(g, settings.base().label + " 지도를 불러오지 못했습니다. 인터넷 연결을 확인하거나 다른 지도를 골라 주세요.");
         } else if (overlayFailed) {
             paintNotice(g, "등고선이나 음영기복 일부를 불러오지 못했습니다.");
+        } else if (placeEditor != null) {
+            paintNotice(g, places.isEmpty() ? "다녀온 곳을 클릭하면 위치가 기록됩니다."
+                    : "클릭해서 위치를 더 찍을 수 있습니다. 찍은 핀을 클릭하면 이름을 바꾸거나 삭제합니다.");
         }
         g.dispose();
     }
@@ -539,6 +602,15 @@ final class MapView extends JComponent {
             g.draw(m.dot());
             occupied.add(m.dot().getBounds());
         }
+        List<Marker> pins = new ArrayList<>();
+        for (TrackPath.Place p : places) {
+            Point2D tip = screen(p.lat(), p.lon(), left, top);
+            if (!view.contains(tip)) continue;
+            Theme.paintPin(g, tip.getX(), tip.getY(), PIN);
+            occupied.add(pinBox(tip));
+            pins.add(new Marker(new Point2D.Double(tip.getX(), tip.getY() - PIN * 2), p.name(), Theme.ACCENT, PIN));
+        }
+        for (Marker m : pins) paintName(g, m, occupied);
         for (Marker m : markers) paintName(g, m, occupied);
     }
 

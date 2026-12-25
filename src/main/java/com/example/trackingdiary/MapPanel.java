@@ -6,15 +6,19 @@ import java.awt.Cursor;
 import java.awt.Desktop;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
 import javax.swing.AbstractAction;
@@ -38,6 +42,21 @@ import org.mapsforge.core.model.Tag;
 
 /** 창 전체를 채우는 지도 화면. */
 final class MapPanel extends JPanel {
+    /** 지도에서 고친 위치와 경로를 보관한다. */
+    interface Editor {
+        /** 저장하지 못했으면 false. 좌표가 바뀌면 이은 경로도 지운다. */
+        boolean savePlaces(List<TrackPath.Place> places);
+
+        /** 위치를 이은 GPX를 저장하고 그릴 경로를 돌려준다. null을 넘기면 지우고 null을 돌려준다. */
+        TrackPath saveRoute(String gpx) throws IOException;
+
+        /** 고치고 있는 일지의 날짜. */
+        LocalDate date();
+
+        /** 이은 경로를 다른 곳에 GPX 파일로 복사한다. */
+        void exportRoute(Path target) throws IOException;
+    }
+
     private final MapView map;
     private final ProfilePanel profile = new ProfilePanel(this::highlight);
     private final Path settingsFile;
@@ -48,6 +67,15 @@ final class MapPanel extends JPanel {
     /** {@link #themesOf} 지도 가까이에서 찾은 테마. */
     private List<ThemeFile> themes = List.of();
     private Path themesOf;
+    private List<TrackPath.Place> places = List.of();
+    /** 위치를 고칠 수 있을 때만 있다. */
+    private Editor editor;
+    private String heading = "";
+    private List<TrackPath> tracks = List.of();
+    /** 위치를 이은 경로. 없으면 null. */
+    private TrackPath route;
+    private final JButton routeButton;
+    private boolean routing;
 
     /** @param folder 지도 설정과 받은 타일을 둘 폴더 */
     MapPanel(Path folder, Runnable onBack, BiConsumer<List<Path>, Integer> onOpenPhoto) {
@@ -57,6 +85,8 @@ final class MapPanel extends JPanel {
         map = new MapView(new TileSource(folder.resolve("map-cache")), settings, this::highlight, onOpenPhoto);
         mapButton = button("", "볼 지도 고르기", () -> {});
         mapButton.addActionListener(e -> showMenu(mapButton));
+        routeButton = button("", "찍은 위치를 순서대로 길을 따라 잇습니다. 좌표가 BRouter 서버(brouter.de)로 전송됩니다", () -> {});
+        routeButton.addActionListener(e -> showRouteMenu());
         title.putClientProperty("html.disable", true);
         title.setFont(Theme.font(Font.BOLD, 15));
         title.setForeground(Theme.TEXT);
@@ -67,6 +97,7 @@ final class MapPanel extends JPanel {
         left.add(title);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         right.setOpaque(false);
+        right.add(routeButton);
         right.add(mapButton);
         right.add(button("전체 경로", "경로 전체가 보이게 맞추기", map::fit));
         right.add(button("+", "확대", () -> map.zoomBy(1)));
@@ -97,14 +128,173 @@ final class MapPanel extends JPanel {
         bind("typed -", () -> map.zoomBy(-1));
     }
 
-    void open(String heading, List<TrackPath> tracks, List<PhotoPin> photos) {
-        title.setText(heading);
-        profile.setVisible(!tracks.isEmpty());
+    /** @param route 위치를 이은 경로. 없으면 null
+     *  @param editor 위치를 찍고 고친 결과를 보관할 곳. null이면 보기만 한다. */
+    void open(String heading, List<TrackPath> tracks, TrackPath route, List<PhotoPin> photos,
+              List<TrackPath.Place> places, Editor editor) {
+        this.heading = heading;
+        this.tracks = tracks;
+        this.route = route;
+        this.places = places;
+        this.editor = editor;
+        routing = false;
+        updateHeader();
+        List<TrackPath> all = allTracks();
+        profile.setVisible(!all.isEmpty());
         validate(); // 그래프가 차지할 자리를 정한 다음 지도 배율을 맞춘다.
         map.setPhotos(photos);
-        map.setTracks(tracks);
-        profile.setTracks(tracks);
+        map.setPlaces(places, editor == null ? null : new MapView.PlaceEditor() {
+            @Override
+            public void add(double lat, double lon) {
+                addPlace(lat, lon);
+            }
+
+            @Override
+            public void edit(int index, Point at) {
+                showPlaceMenu(index, at);
+            }
+        });
+        map.setTracks(all);
+        profile.setTracks(all);
         map.requestFocusInWindow();
+    }
+
+    private List<TrackPath> allTracks() {
+        List<TrackPath> all = new ArrayList<>(tracks);
+        if (route != null) all.add(route);
+        return all;
+    }
+
+    private void updateHeader() {
+        String text = heading;
+        if (route != null && !route.profile().samples().isEmpty()) {
+            var samples = route.profile().samples();
+            text += "   이은 경로 " + DiaryWriter.distance(samples.get(samples.size() - 1).meters());
+        }
+        title.setText(text);
+        routeButton.setVisible(editor != null);
+        routeButton.setEnabled(!routing && places.size() > 1);
+        routeButton.setText(routing ? "길을 찾는 중…" : "경로 만들기 ▼");
+    }
+
+    /** 보던 자리를 그대로 두고 이은 경로만 바꾼다. */
+    private void showRoute(TrackPath next) {
+        route = next;
+        updateHeader();
+        List<TrackPath> all = allTracks();
+        map.replaceTracks(all);
+        profile.setTracks(all);
+        profile.setVisible(!all.isEmpty());
+        revalidate();
+    }
+
+    private void showRouteMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        for (Router.Way way : Router.Way.values()) addItem(menu, new JMenuItem(way.label), () -> makeRoute(way));
+        if (route != null) {
+            menu.addSeparator();
+            addItem(menu, new JMenuItem("GPX 파일로 저장…"), this::exportRoute);
+            addItem(menu, new JMenuItem("이은 경로 지우기"), () -> saveRoute(null));
+        }
+        menu.show(routeButton, 0, routeButton.getHeight() + 2);
+    }
+
+    private void makeRoute(Router.Way way) {
+        Editor asked = editor;
+        List<TrackPath.Place> points = places;
+        routing = true;
+        updateHeader();
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return Router.request(points, way, asked.date());
+            }
+
+            @Override
+            protected void done() {
+                if (editor != asked) return; // 그사이 다른 지도를 열었다.
+                routing = false;
+                updateHeader();
+                if (!points.equals(places)) return; // 기다리는 동안 위치를 고쳤다.
+                try {
+                    saveRoute(get());
+                } catch (InterruptedException | ExecutionException e) {
+                    showError("경로를 만들지 못했습니다.\n" + e.getCause().getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    private void exportRoute() {
+        String name = editor.date() + " " + places.get(0).name() + "~" + places.get(places.size() - 1).name();
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("GPX 파일로 저장");
+        chooser.setFileFilter(new FileNameExtensionFilter("GPX 파일 (*.gpx)", "gpx"));
+        chooser.setSelectedFile(new File(name.replaceAll("[\\\\/:*?\"<>|]", "_") + ".gpx"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        Path target = chooser.getSelectedFile().toPath();
+        if (!target.toString().toLowerCase(Locale.ROOT).endsWith(".gpx")) target = Path.of(target + ".gpx");
+        if (Files.exists(target) && JOptionPane.showConfirmDialog(this, target.getFileName() + " 파일이 이미 있습니다. 바꿀까요?",
+                "GPX 파일로 저장", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+        try {
+            editor.exportRoute(target);
+        } catch (IOException e) {
+            showError("파일을 저장하지 못했습니다.\n" + e.getMessage());
+        }
+    }
+
+    private void saveRoute(String gpx) {
+        try {
+            showRoute(editor.saveRoute(gpx));
+        } catch (IOException e) {
+            showError("경로를 저장하지 못했습니다.\n" + e.getMessage());
+        }
+    }
+
+    private void addPlace(double lat, double lon) {
+        String name = askName("이 위치의 이름을 적어 주세요.", "");
+        if (name == null) return;
+        List<TrackPath.Place> next = new ArrayList<>(places);
+        next.add(new TrackPath.Place(name.isEmpty() ? "위치 " + (places.size() + 1) : name, lat, lon));
+        changePlaces(next);
+    }
+
+    private void showPlaceMenu(int index, Point at) {
+        TrackPath.Place place = places.get(index);
+        JPopupMenu menu = new JPopupMenu();
+        addItem(menu, new JMenuItem("이름 바꾸기…"), () -> {
+            String name = askName("새 이름을 적어 주세요.", place.name());
+            if (name == null || name.isEmpty()) return;
+            List<TrackPath.Place> next = new ArrayList<>(places);
+            next.set(index, new TrackPath.Place(name, place.lat(), place.lon()));
+            changePlaces(next);
+        });
+        addItem(menu, new JMenuItem("위치 삭제"), () -> {
+            List<TrackPath.Place> next = new ArrayList<>(places);
+            next.remove(index);
+            changePlaces(next);
+        });
+        menu.show(map, at.x, at.y);
+    }
+
+    /** 앞뒤 빈칸을 뺀 이름. 취소하면 null. */
+    private String askName(String message, String current) {
+        Object name = JOptionPane.showInputDialog(this, message, "위치", JOptionPane.PLAIN_MESSAGE, null, null, current);
+        return name == null ? null : name.toString().strip();
+    }
+
+    private void changePlaces(List<TrackPath.Place> next) {
+        List<TrackPath.Place> saved = List.copyOf(next);
+        if (!editor.savePlaces(saved)) return;
+        boolean moved = !coordinates(saved).equals(coordinates(places));
+        places = saved;
+        map.updatePlaces(saved);
+        if (moved && route != null) showRoute(null);
+        else updateHeader();
+    }
+
+    private static List<List<Double>> coordinates(List<TrackPath.Place> places) {
+        return places.stream().map(p -> List.of(p.lat(), p.lon())).toList();
     }
 
     void removePhoto(Path file) {

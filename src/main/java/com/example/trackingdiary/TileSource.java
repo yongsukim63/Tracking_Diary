@@ -29,7 +29,7 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 final class TileSource {
     private static final Pattern TEMPLATE = Pattern.compile("\"tiles\"\\s*:\\s*\\[\\s*\"(https://[^\"]+)\"");
     /** OpenStreetMap 서버는 앱을 알아볼 수 있는 이름을 요구한다. */
-    private static final String USER_AGENT = "GpxDiary/1.0 (desktop GPX viewer)";
+    static final String USER_AGENT = "GpxDiary/1.0 (desktop GPX viewer)";
     /** 서버 부담을 줄이기 위해 이 기간에는 다시 받지 않는다(OpenStreetMap 정책상 최소 7일). */
     private static final Duration FRESH = Duration.ofDays(7);
     private static final Duration KEEP = Duration.ofDays(60);

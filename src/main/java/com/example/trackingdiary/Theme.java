@@ -37,6 +37,25 @@ final class Theme {
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
     }
 
+    /** 끝이 (x, y)를 가리키는 위치 핀. 높이는 반지름의 약 세 배다. */
+    static void paintPin(Graphics2D g, double x, double y, double radius) {
+        double cy = y - radius * 2;
+        Path2D pin = new Path2D.Double();
+        pin.moveTo(x, y);
+        pin.curveTo(x - radius * 0.3, y - radius * 0.8, x - radius, cy + radius * 0.7, x - radius, cy);
+        pin.curveTo(x - radius, cy - radius * 1.33, x + radius, cy - radius * 1.33, x + radius, cy);
+        pin.curveTo(x + radius, cy + radius * 0.7, x + radius * 0.3, y - radius * 0.8, x, y);
+        pin.closePath();
+        g.setColor(Color.WHITE);
+        g.setStroke(new BasicStroke(3, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(pin);
+        g.setColor(ACCENT);
+        g.fill(pin);
+        double hole = radius * 0.4;
+        g.setColor(Color.WHITE);
+        g.fill(new Ellipse2D.Double(x - hole, cy - hole, hole * 2, hole * 2));
+    }
+
     private static final Font BUBBLE = font(Font.BOLD, 13);
 
     static Dimension bubbleSize(Graphics2D g, String text) {
