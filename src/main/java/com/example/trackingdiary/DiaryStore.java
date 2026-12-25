@@ -326,6 +326,27 @@ public final class DiaryStore {
         return target;
     }
 
+    /** GPX를 그날 먼저 쓴 일지와 잇지 않고 빈 일지로 더한다. 같은 내용이 이미 있으면 null. */
+    Path addSeparateTrack(LocalDate date, Path source, TrackSummary summary) throws IOException {
+        Path file = addTrack(date, source, summary);
+        if (file != null) write(ownText(file), ""); // 일지 파일이 없으면 하루 일기가 이 경로의 일지가 된다.
+        return file;
+    }
+
+    /** 그날 쓴 일지 가운데 GPX가 없는 것. 하루 일기는 file이 null이다. */
+    List<Track> looseJournals(LocalDate date) throws IOException {
+        return journals(date).stream().filter(j -> j.file() == null || isNote(j.file())).toList();
+    }
+
+    /** 따로 있던 GPX를 같은 날의 다른 일지에 넣는다. GPX의 일지는 text와 form으로 바뀌고, 넣은 일지는 따로 남지 않는다.
+     *  @param journal GPX가 없는 일지. 하루 일기면 null */
+    void joinTrack(LocalDate date, Path track, Path journal, String text, DiaryForm form) throws IOException {
+        writeText(date, track, text);
+        writeForm(date, track, form);
+        if (journal == null) writeRoute(date, null); // 실제 기록이 생겼으므로 계산한 경로는 쓰지 않는다.
+        removeJournal(date, journal);
+    }
+
     /** 있던 일지에 GPX를 넣거나, GPX 일지를 다른 날짜로 옮긴다. 옮긴 날짜에 있던 일지는 건드리지 않는다.
      *  @param journal 원래 일지. 하루 일기면 null
      *  @param source  넣을 GPX. journal이 GPX면 그 파일

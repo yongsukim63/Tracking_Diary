@@ -50,6 +50,16 @@ public final class DiaryWriter {
                 "▶ 후 기", "");
     }
 
+    /** 따로 있던 GPX 일지를 다른 일지에 넣을 때의 글. 고친 적 없는 초안은 버리고, 직접 쓴 글은 뒤에 붙인다. */
+    static String join(String text, DiaryForm form, String gpxText, DiaryForm gpxForm, TrackSummary t, LocalDate date) {
+        String draft = draft(t, date, t.zone());
+        boolean untouched = gpxText.isBlank() || gpxText.strip().equals(draft.strip())
+                || gpxText.strip().equals(syncAll(draft, gpxForm).strip());
+        if (untouched && hasForm(text)) return text;
+        String rest = untouched ? syncAll(draft, form) : gpxText;
+        return text.isBlank() ? rest : text.stripTrailing() + "\n\n" + rest;
+    }
+
     /** 고도 정보가 없으면 빈 글. */
     private static String heights(TrackSummary t) {
         if (t.minEle() == null || t.maxEle() == null) return "";

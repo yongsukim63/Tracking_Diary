@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -964,6 +965,56 @@ class TrackingDiaryTest {
         List<Stats.Bucket> clubs = Stats.group(Stats.read(store), day, day, Stats.Unit.CLUB);
         assertEquals(List.of("행산"), clubs.stream().map(Stats.Bucket::name).toList());
         assertEquals(20, clubs.get(0).km(), 1e-9);
+    }
+
+    @Test
+    void matchesTracksToJournalsByStartTime() {
+        LocalTime six = LocalTime.of(6, 0), nine = LocalTime.of(9, 0), evening = LocalTime.of(19, 0);
+        assertArrayEquals(new int[] {1, 0}, JournalMatch.match(List.of(LocalTime.of(9, 10), LocalTime.of(6, 20)), List.of(six, nine)));
+        assertArrayEquals(new int[] {-1}, JournalMatch.match(List.of(evening), List.of(six, nine)), "시각이 많이 다르면 새 일지");
+        assertArrayEquals(new int[] {0, -1}, JournalMatch.match(List.of(six, LocalTime.of(6, 30)), List.of(six)), "일지 하나에 GPX 하나");
+        List<LocalTime> unknown = new ArrayList<>();
+        unknown.add(null);
+        unknown.add(six);
+        assertArrayEquals(new int[] {1}, JournalMatch.match(List.of(six), unknown), "시각이 맞는 일지가 먼저다");
+        assertArrayEquals(new int[] {0}, JournalMatch.match(List.of(evening), unknown));
+    }
+
+    @Test
+    void joinsSeparateTrackIntoWrittenJournal() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        DiaryForm run = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "아침 달리기"), hike = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "북한산")
+                .with(DiaryForm.Field.DISTANCE, "9.9");
+        assertNull(store.addJournal(day, "달린 글", run));
+        Path note = store.addJournal(day, "산행 글", hike);
+        Path source = gpx("<trk><trkseg>" + pt(37, "1", "2026-05-03T00:00:00Z") + pt(37.01, "1", "2026-05-03T01:00:00Z") + "</trkseg></trk>");
+        TrackSummary t = GpxAnalyzer.analyze(source);
+        Path file = store.addSeparateTrack(day, source, t);
+        assertEquals("", store.readText(day, file));
+        assertEquals(2, store.looseJournals(day).size());
+
+        DiaryForm gpxForm = DiaryWriter.form(t, t.zone()).with(DiaryForm.Field.SHOES, "아쿠"), form = hike.fill(gpxForm);
+        String draft = DiaryWriter.draft(t, day, t.zone());
+        store.joinTrack(day, file, note, DiaryWriter.join("산행 글", form, draft, gpxForm, t, day), form);
+        assertEquals("달린 글", store.readText(day));
+        assertEquals(1, store.looseJournals(day).size());
+        assertTrue(store.readText(day, file).startsWith("산행 글\n\n▶ 산 행 일"));
+        assertEquals("9.9", store.readForm(day, file).get(DiaryForm.Field.DISTANCE), "적어 둔 값은 바뀌지 않는다");
+        assertEquals("아쿠", store.readForm(day, file).get(DiaryForm.Field.SHOES));
+        assertEquals(draft, DiaryWriter.join(draft, form, draft, gpxForm, t, day), "고친 적 없는 초안은 겹쳐 붙이지 않는다");
+        assertEquals(draft.stripTrailing() + "\n\n직접 쓴 글", DiaryWriter.join(draft, form, "직접 쓴 글", gpxForm, t, day));
+    }
+
+    @Test
+    void separateTrackLeavesTheDiaryAlone() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        store.writeText(day, "먼저 쓴 글");
+        Path source = gpx("<trk><trkseg>" + pt(37, "1", "") + "</trkseg></trk>");
+        Path file = store.addSeparateTrack(day, source, GpxAnalyzer.analyze(source));
+        assertEquals("먼저 쓴 글", store.readText(day));
+        assertEquals("", store.readText(day, file));
     }
 
     @Test

@@ -40,6 +40,11 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
         return all;
     }
 
+    /** GPX가 없는 일지가 있는지. */
+    boolean hasLooseJournal() {
+        return !text.isBlank() || !form.isEmpty() || !notes.isEmpty();
+    }
+
     List<TrackSummary> summaries() {
         return allTracks().stream().map(DiaryStore.Track::summary).filter(Objects::nonNull).toList();
     }

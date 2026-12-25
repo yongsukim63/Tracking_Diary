@@ -63,7 +63,7 @@ final class MainFrame extends JFrame {
     private final ShoeStore shoes;
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
     private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack,
-            this::matchTime, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes,
+            this::matchTime, this::joinTrack, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes,
             this::openBlog, new DiaryPanel.VideoActions(this::makeDiaryVideo, this::chooseVideos, this::playVideo, this::copyVideo, this::removeVideo));
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
@@ -491,14 +491,32 @@ final class MainFrame extends JFrame {
             protected void done() {
                 openButton.setEnabled(true);
                 diary.setStatus("");
+                Map<LocalDate, List<DiaryStore.Track>> loose = new HashMap<>();
+                if (!save()) return;
+                for (Imported i : imported) loose.computeIfAbsent(i.date, MainFrame.this::looseJournals);
+                boolean asked = false;
                 if (imported.size() == 1 && files.size() == 1 && diary.isEditable()
                         && (track == null || DiaryStore.isNote(track))
-                        && (!diary.text().isBlank() || !diary.form().isEmpty())) {
+                        && (!diary.text().isBlank() || !diary.form().isEmpty())
+                        && loose.get(imported.get(0).date).size() == (imported.get(0).date.equals(selected) ? 1 : 0)) {
                     Imported i = imported.get(0);
                     if (!putInJournal(selected, track, i.file.toPath(), i.summary)) return;
+                    asked = true;
+                }
+                int[] choices = new int[imported.size()];
+                Arrays.fill(choices, JournalMatch.NEW);
+                if (!asked) {
+                    choices = JournalMatch.ask(MainFrame.this, imported.stream().map(i -> new JournalMatch.Item(i.date,
+                            DiaryStore.Track.fileName(i.file.toPath()),
+                            i.summary.hasTime() ? i.summary.start().atZone(i.zone).toLocalTime() : null)).toList(), loose, false);
+                    if (choices == null) {
+                        diary.setStatus("GPX를 불러오지 않았습니다.");
+                        return;
+                    }
                 }
                 boolean added = false;
-                for (Imported i : imported) {
+                for (int n = 0; n < choices.length; n++) {
+                    Imported i = imported.get(n);
                     // 보관하면 일지 파일이 바뀔 수 있으므로, 분석하는 동안 쓴 글을 먼저 저장한다.
                     if (!save()) {
                         notices.add(i.file.getName() + ": 쓰던 일기를 저장하지 못해 불러오지 않았습니다.");
@@ -506,7 +524,22 @@ final class MainFrame extends JFrame {
                     }
                     Path file;
                     try {
-                        file = store.addTrack(i.date, i.file.toPath(), i.summary);
+                        if (choices[n] != JournalMatch.NEW) {
+                            DiaryStore.Track journal = loose.get(i.date).get(choices[n]);
+                            TimeChoice keep = new TimeChoice(i.date, journal.form(), i.summary).keepAll();
+                            file = attach(i.date, journal.file(), i.file.toPath(), i.summary, keep);
+                            if (file == null) {
+                                notices.add(i.file.getName() + ": " + i.date + "에 이미 등록된 파일입니다.");
+                                continue;
+                            }
+                            added = true;
+                            chosen = true;
+                            open(i.date, file);
+                            continue;
+                        }
+                        // 그날 쓴 일지가 있는데 새 일지로 두기로 했으면 그 일지와 이어지지 않게 한다.
+                        file = loose.get(i.date).isEmpty() ? store.addTrack(i.date, i.file.toPath(), i.summary)
+                                : store.addSeparateTrack(i.date, i.file.toPath(), i.summary);
                     } catch (IOException e) {
                         notices.add(i.file.getName() + ": " + e.getMessage());
                         continue;
@@ -541,6 +574,41 @@ final class MainFrame extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    private List<DiaryStore.Track> looseJournals(LocalDate date) {
+        try {
+            return store.looseJournals(date);
+        } catch (IOException e) {
+            return List.of(); // 이어서 보관할 때 오류를 보여 준다.
+        }
+    }
+
+    /** 따로 있는 GPX 일지를 같은 날 GPX 없이 쓴 일지와 합친다. */
+    private void joinTrack(DiaryStore.Track gpx) {
+        if (!save()) return;
+        LocalDate date = selected;
+        List<DiaryStore.Track> journals = looseJournals(date);
+        if (journals.isEmpty()) return;
+        TrackSummary t = gpx.summary();
+        LocalTime start = t.hasTime() ? t.start().atZone(t.zone()).toLocalTime() : null;
+        int[] choice = JournalMatch.ask(this, List.of(new JournalMatch.Item(date, gpx.fileName(), start)), Map.of(date, journals), true);
+        if (choice == null || choice[0] == JournalMatch.NEW) return;
+        DiaryStore.Track journal = journals.get(choice[0]);
+        try {
+            DiaryForm gpxForm = store.readForm(date, gpx.file());
+            DiaryForm form = journal.form().fill(gpxForm);
+            store.joinTrack(date, gpx.file(), journal.file(),
+                    DiaryWriter.join(journal.text(), form, store.readText(date, gpx.file()), gpxForm, t, date), form);
+            chosen = true;
+            open(date, gpx.file());
+            loadMonth();
+            diary.setStatus("GPX 일지와 텍스트 일지를 합쳤습니다.");
+        } catch (IOException e) {
+            warn("일지를 합치지 못했습니다: " + e.getMessage());
+            loadedMonth = null;
+            select(date);
+        }
     }
 
     /** 고른 일지에 GPX를 넣을지 묻고, 넣으면 고른 대로 날짜와 시각을 맞춘다.
@@ -581,24 +649,12 @@ final class MainFrame extends JFrame {
     private void matchJournal(LocalDate date, Path journal, Path gpx, TrackSummary summary, TimeChoice choice) {
         LocalDate to = choice.date();
         try {
-            String text = store.readText(date, journal);
-            DiaryForm form = choice.apply(store.readForm(date, journal));
-            boolean stay = gpx.equals(journal) && to.equals(date);
-            Path file = stay ? journal : store.attachTrack(date, journal, to, gpx, summary);
+            Path file = attach(date, journal, gpx, summary, choice);
             if (file == null) {
                 JOptionPane.showMessageDialog(this, to + "에 이미 등록된 GPX입니다. 일지는 바꾸지 않았습니다.", getTitle(),
                         JOptionPane.INFORMATION_MESSAGE);
                 return;
             }
-            if (!to.equals(date)) text = DiaryWriter.withDate(text, to);
-            if (!DiaryWriter.hasForm(text) && !gpx.equals(journal)) {
-                String draft = DiaryWriter.syncAll(DiaryWriter.draft(summary, to, summary.zone()), form);
-                text = text.isBlank() ? draft : text.stripTrailing() + "\n\n" + draft;
-            } else if (choice.changesTime()) {
-                text = DiaryWriter.sync(text, form, DiaryForm.Field.START);
-            }
-            store.writeText(to, file, text);
-            store.writeForm(to, file, form);
             chosen = true;
             open(to, file);
             loadedMonth = null; // 바뀐 기록을 다시 읽는다.
@@ -610,6 +666,26 @@ final class MainFrame extends JFrame {
             loadedMonth = null;
             select(selected);
         }
+    }
+
+    /** @return 보관한 GPX 파일. 같은 GPX가 그 날짜에 이미 있으면 null이고 아무것도 바꾸지 않는다. */
+    private Path attach(LocalDate date, Path journal, Path gpx, TrackSummary summary, TimeChoice choice) throws IOException {
+        LocalDate to = choice.date();
+        String text = store.readText(date, journal);
+        DiaryForm form = choice.apply(store.readForm(date, journal));
+        boolean stay = gpx.equals(journal) && to.equals(date);
+        Path file = stay ? journal : store.attachTrack(date, journal, to, gpx, summary);
+        if (file == null) return null;
+        if (!to.equals(date)) text = DiaryWriter.withDate(text, to);
+        if (!DiaryWriter.hasForm(text) && !gpx.equals(journal)) {
+            String draft = DiaryWriter.syncAll(DiaryWriter.draft(summary, to, summary.zone()), form);
+            text = text.isBlank() ? draft : text.stripTrailing() + "\n\n" + draft;
+        } else if (choice.changesTime()) {
+            text = DiaryWriter.sync(text, form, DiaryForm.Field.START);
+        }
+        store.writeText(to, file, text);
+        store.writeForm(to, file, form);
+        return file;
     }
 
     /** 일지와 GPX가 다른 날짜와 시각. 바꿀 것만 표시해 고른다. */
@@ -649,6 +725,13 @@ final class MainFrame extends JFrame {
             }
             return JOptionPane.showOptionDialog(MainFrame.this, message.toArray(), heading, JOptionPane.DEFAULT_OPTION,
                     JOptionPane.QUESTION_MESSAGE, null, options, initial);
+        }
+
+        /** 적어 둔 날짜와 시각을 모두 그대로 둔다. */
+        TimeChoice keepAll() {
+            if (day != null) day.setSelected(false);
+            times.values().forEach(box -> box.setSelected(false));
+            return this;
         }
 
         LocalDate date() {

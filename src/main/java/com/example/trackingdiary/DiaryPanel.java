@@ -77,6 +77,7 @@ final class DiaryPanel extends JPanel {
     private final JButton templateButton = new JButton("산행기 양식 넣기");
     private final Consumer<DiaryStore.Track> onRemove;
     private final Consumer<DiaryStore.Track> onMatchTime;
+    private final Consumer<DiaryStore.Track> onJoin;
     private final Consumer<List<DiaryStore.Track>> onOpenMap;
     private List<DiaryStore.Track> tracks = List.of();
     /** 사진을 지도에서 볼 때 함께 그릴 경로. */
@@ -88,7 +89,7 @@ final class DiaryPanel extends JPanel {
 
     /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
     DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove,
-               Consumer<DiaryStore.Track> onMatchTime, Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
+               Consumer<DiaryStore.Track> onMatchTime, Consumer<DiaryStore.Track> onJoin, Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
                Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes, Runnable onBlog,
                VideoActions videoActions) {
         super(new BorderLayout(0, 8));
@@ -100,6 +101,7 @@ final class DiaryPanel extends JPanel {
         this.onSelectDiary = onSelectDiary;
         this.onRemove = onRemove;
         this.onMatchTime = onMatchTime;
+        this.onJoin = onJoin;
         this.onOpenMap = onOpenMap;
         setBackground(Theme.PANEL);
         setBorder(BorderFactory.createCompoundBorder(
@@ -343,6 +345,7 @@ final class DiaryPanel extends JPanel {
             DiaryStore.Track track = tracks.get(i);
             String number = tracks.size() > 1 ? (i + 1) + ". " : "";
             trackList.add(trackRow(track, number));
+            if (track.summary() != null && record.hasLooseJournal()) trackList.add(joinRow(track));
             String name = track.summary() == null ? track.file().getFileName().toString() : track.summary().name();
             addTab(group, name, track.file(), selected);
         }
@@ -454,6 +457,20 @@ final class DiaryPanel extends JPanel {
         row.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
         row.add(label, BorderLayout.CENTER);
         row.add(buttons, BorderLayout.EAST);
+        return row;
+    }
+
+    /** 같은 날 GPX 없이 쓴 일지가 있을 때만 나오는 줄. */
+    private JComponent joinRow(DiaryStore.Track track) {
+        JButton join = new JButton("텍스트 일지와 합치기");
+        join.setFont(Theme.font(Font.PLAIN, 12));
+        join.setToolTipText("같은 날 GPX 없이 쓴 일지와 이 GPX 일지를 하나로 합칩니다");
+        join.addActionListener(e -> onJoin.accept(track));
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        row.add(join, BorderLayout.EAST);
         return row;
     }
 
