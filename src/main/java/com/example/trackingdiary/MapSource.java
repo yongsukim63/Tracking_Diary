@@ -36,6 +36,11 @@ enum MapSource {
     HILLSHADE("음영기복", "",
             "https://tiles.versatiles.org/tiles/hillshade-vector/{z}/{x}/{y}", false, false, 12,
             List.of(new Credit("음영: Mapzen Terrain Tiles",
+                    "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"))),
+    /** 색에 고도를 적은 그림. 3D 영상의 땅을 세우는 데 쓴다. */
+    ELEVATION("고도", "",
+            "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", false, false, 15,
+            List.of(new Credit("고도: Mapzen Terrain Tiles",
                     "https://github.com/tilezen/joerd/blob/master/docs/attribution.md")));
 
     /** 지도에 반드시 표시해야 하는 출처. */
@@ -60,7 +65,7 @@ enum MapSource {
 
     /** 글자와 등고선까지 다 그려진 그림인지. */
     boolean raster() {
-        return this == OPENTOPOMAP || this == SATELLITE || this == MAPSFORGE;
+        return this == OPENTOPOMAP || this == SATELLITE || this == MAPSFORGE || this == ELEVATION;
     }
 
     MapSource(String label, String description, String url, boolean indexed, boolean shortbread, int maxZoom,

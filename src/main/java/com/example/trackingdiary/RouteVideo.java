@@ -27,33 +27,37 @@ import java.util.concurrent.CancellationException;
 import java.util.function.DoublePredicate;
 import java.util.stream.Collectors;
 
-/** 프로필 사진이 지도 위 경로를 따라가고, 사진을 찍은 곳에서 사진을 보여 주는 영상을 만든다. */
+/** 프로필 사진이 3D 땅이나 평면 지도 위의 경로를 따라가고, 사진을 찍은 곳에서 사진을 보여 주는 영상을 만든다. */
 final class RouteVideo {
     /**
      * @param seconds 경로를 따라가는 시간. 사진을 보여 주는 시간은 더해진다.
      * @param avatar  프로필 사진. 없으면 null
+     * @param relief  산을 입체로 세울지. 아니면 평면 지도
      */
-    record Options(int width, int height, int seconds, BufferedImage avatar, String title, String subtitle) {}
+    record Options(int width, int height, int seconds, BufferedImage avatar, String title, String subtitle, boolean relief) {}
 
-    /** 경로 위의 점. x와 y는 큰 지도 그림의 픽셀 좌표다. */
+    /** 경로 위의 점. x와 y는 큰 지도 그림의 픽셀 좌표이고, 3D에서는 땅의 좌표(m)다. */
     private record Point(double x, double y, Profile.Sample at, double meters, boolean jump) {}
 
     private record Photo(Path file, String caption, double meters) {}
 
     static final int FPS = 24;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
-    private static final Color LINE = MapView.trackColor(0);
+    static final Color LINE = MapView.trackColor(0);
     private static final int RADIUS = 34;
 
     private final Options options;
     private final int w, h;
     private final List<Point> points = new ArrayList<>();
     private final List<Photo> photos = new ArrayList<>();
+    /** 평면 지도에서만 쓰는 큰 지도와 반으로 줄인 것. */
     private final BufferedImage map, half;
+    /** 3D에서만 쓴다. */
+    private final Flight flight;
     private final String credits;
     private final BufferedImage frame;
     private final Path2D whole = new Path2D.Double(), done = new Path2D.Double();
-    private final double overview;
+    private double overview;
     private final double total;
     private final double photoSeconds;
     private double minEle = Double.POSITIVE_INFINITY, maxEle = Double.NEGATIVE_INFINITY;
@@ -99,32 +103,40 @@ final class RouteVideo {
             minY = Math.min(minY, TileKey.worldY(s.lat()));
             maxY = Math.max(maxY, TileKey.worldY(s.lat()));
         }
-        // 전체가 한눈에 들어오는 배율보다 크게 그린 지도 한 장을 만들어 그 위에서 카메라를 옮긴다.
-        boolean satellite = settings.base() == MapSource.SATELLITE;
-        int zoom = satellite ? 14 : 16; // 위성사진은 더 확대하면 흐리기만 하다.
-        while (zoom > 5 && ((maxX - minX) * MapView.worldSize(zoom) > w - 180 || (maxY - minY) * MapView.worldSize(zoom) > h - 340)) zoom--;
-        int closer = satellite || settings.base() == MapSource.OPENTOPOMAP ? 1 : 2; // 그림 지도는 흐려지거나 받을 타일이 많아 덜 확대한다.
-        overview = 1.0 / (1 << closer);
-        zoom += closer;
         progress(0);
         double centerX = (minX + maxX) / 2, centerY = (minY + maxY) / 2;
-        map = MapView.still(tiles, settings, centerX, centerY, zoom, w << closer, h << closer);
-        half = new BufferedImage(map.getWidth() / 2, map.getHeight() / 2, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = half.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g.drawImage(map, 0, 0, half.getWidth(), half.getHeight(), null);
-        g.dispose();
+        double left = 0, top = 0, world = 0;
+        if (options.relief) {
+            map = half = null;
+            flight = new Flight(tiles, settings, centerX, centerY, maxX - minX, maxY - minY, w, h, () -> progress(0));
+        } else {
+            flight = null;
+            // 전체가 한눈에 들어오는 배율보다 크게 그린 지도 한 장을 만들어 그 위에서 카메라를 옮긴다.
+            boolean satellite = settings.base() == MapSource.SATELLITE;
+            int zoom = satellite ? 14 : 16; // 위성사진은 더 확대하면 흐리기만 하다.
+            while (zoom > 5 && ((maxX - minX) * MapView.worldSize(zoom) > w - 180 || (maxY - minY) * MapView.worldSize(zoom) > h - 340)) zoom--;
+            int closer = satellite || settings.base() == MapSource.OPENTOPOMAP ? 1 : 2; // 그림 지도는 흐려지거나 받을 타일이 많아 덜 확대한다.
+            overview = 1.0 / (1 << closer);
+            zoom += closer;
+            map = MapView.still(tiles, settings, centerX, centerY, zoom, w << closer, h << closer, true);
+            half = new BufferedImage(map.getWidth() / 2, map.getHeight() / 2, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = half.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(map, 0, 0, half.getWidth(), half.getHeight(), null);
+            g.dispose();
+            world = MapView.worldSize(zoom);
+            left = centerX * world - map.getWidth() / 2.0;
+            top = centerY * world - map.getHeight() / 2.0;
+        }
         frame = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
 
-        double left = centerX * MapView.worldSize(zoom) - map.getWidth() / 2.0;
-        double top = centerY * MapView.worldSize(zoom) - map.getHeight() / 2.0;
         double before = 0;
         for (TrackPath track : tracks) {
             List<Profile.Sample> own = track.profile().samples();
             for (int i = 0; i < own.size(); i++) {
                 Profile.Sample s = own.get(i);
-                Point p = new Point(TileKey.worldX(s.lon()) * MapView.worldSize(zoom) - left,
-                        TileKey.worldY(s.lat()) * MapView.worldSize(zoom) - top, s, before + s.meters(), i == 0 || s.segmentStart());
+                Point p = new Point(flight != null ? flight.land.x(s.lon()) : TileKey.worldX(s.lon()) * world - left,
+                        flight != null ? flight.land.y(s.lat()) : TileKey.worldY(s.lat()) * world - top, s, before + s.meters(), i == 0 || s.segmentStart());
                 Point last = points.isEmpty() ? null : points.get(points.size() - 1);
                 // 구분되지 않게 가까운 점은 뺀다. 끊긴 곳과 끝은 남긴다.
                 boolean edge = p.jump || i == own.size() - 1 || own.get(i + 1).segmentStart();
@@ -142,12 +154,14 @@ final class RouteVideo {
         for (Point p : points) {
             if (p.jump) whole.moveTo(p.x, p.y);
             else whole.lineTo(p.x, p.y);
+            if (flight != null) flight.add(p.x, p.y, p.meters, p.jump);
         }
         placePhotos(photoFiles, tracks);
         photoSeconds = photos.isEmpty() ? 0 : Math.max(1.2, Math.min(2.6, 70.0 / photos.size()));
         List<String> names = settings.base().credits.stream().map(MapSource.Credit::text).collect(Collectors.toCollection(ArrayList::new));
         if (settings.showsContours()) MapSource.CONTOURS.credits.forEach(c -> names.add(c.text()));
         if (settings.showsHillshade()) MapSource.HILLSHADE.credits.forEach(c -> names.add(c.text()));
+        if (flight != null) MapSource.ELEVATION.credits.forEach(c -> names.add(c.text()));
         credits = String.join("  ", names);
         frames = frames(1.5) * 3 + frames(options.seconds) + photos.size() * frames(photoSeconds) + frames(3.5);
     }
@@ -191,6 +205,10 @@ final class RouteVideo {
         x = first.x;
         y = first.y;
         done.moveTo(x, y);
+        if (flight != null) {
+            fly();
+            return;
+        }
         double middleX = map.getWidth() / 2.0, middleY = map.getHeight() / 2.0;
         look(middleX, middleY, overview);
         for (int i = 0; i < frames(1.5); i++) paint(0, 0, null, 0, 0);
@@ -198,6 +216,38 @@ final class RouteVideo {
             move(middleX, middleY, overview, x, y, 1, i / (double) frames(1.5));
             paint(0, 0, null, 0, 0);
         }
+        walk();
+        double fromX = cameraX, fromY = cameraY;
+        for (int i = 1; i <= frames(1.5); i++) {
+            move(fromX, fromY, 1, middleX, middleY, overview, i / (double) frames(1.5));
+            paint(total, 0, null, 0, 0);
+        }
+        for (int i = 0; i < frames(3.5); i++) paint(total, 0, null, 0, Math.min(1, i / 8.0));
+    }
+
+    /** 산 전체를 돌아보다가 내려가 뒤를 따라가고, 도착하면 다시 올라온다. */
+    private void fly() throws IOException {
+        for (int i = 0; i < frames(1.5); i++) {
+            flight.look(0, 0);
+            paint(0, 0, null, 0, 0);
+        }
+        for (int i = 1; i <= frames(1.5); i++) {
+            flight.look(0, i / (double) frames(1.5));
+            paint(0, 0, null, 0, 0);
+        }
+        walk();
+        for (int i = 1; i <= frames(1.5); i++) {
+            flight.look(total, 1 - i / (double) frames(1.5));
+            paint(total, 0, null, 0, 0);
+        }
+        for (int i = 0; i < frames(3.5); i++) {
+            flight.look(total, 0);
+            paint(total, 0, null, 0, Math.min(1, i / 8.0));
+        }
+    }
+
+    /** 경로를 따라가며 사진을 보여 준다. */
+    private void walk() throws IOException {
         int steps = frames(options.seconds), shown = 0;
         double meters = 0;
         for (int i = 1; i <= steps; i++) {
@@ -209,23 +259,17 @@ final class RouteVideo {
             }
             meters = target;
             advance(meters);
-            follow();
+            follow(meters);
             paint(meters, i, null, 0, 0);
         }
         while (shown < photos.size()) show(photos.get(shown++), total);
-        double fromX = cameraX, fromY = cameraY;
-        for (int i = 1; i <= frames(1.5); i++) {
-            move(fromX, fromY, 1, middleX, middleY, overview, i / (double) frames(1.5));
-            paint(total, 0, null, 0, 0);
-        }
-        for (int i = 0; i < frames(3.5); i++) paint(total, 0, null, 0, Math.min(1, i / 8.0));
     }
 
     private void show(Photo photo, double meters) throws IOException {
         BufferedImage image = Photos.load(photo.file, Math.max(w, h));
         int length = frames(photoSeconds);
         for (int i = 0; i < length; i++) {
-            follow();
+            follow(meters);
             double alpha = Math.min(1, Math.min(i + 1, length - i) / 7.0);
             paint(meters, 0, new Card(image, photo.caption), alpha, 0);
         }
@@ -249,8 +293,9 @@ final class RouteVideo {
         y = a.y + (b.y - a.y) * part;
     }
 
-    private void follow() {
-        look(cameraX + (x - cameraX) * 0.09, cameraY + (y - cameraY) * 0.09, 1);
+    private void follow(double meters) {
+        if (flight != null) flight.look(meters, 1);
+        else look(cameraX + (x - cameraX) * 0.09, cameraY + (y - cameraY) * 0.09, 1);
     }
 
     /** 처음과 끝을 부드럽게 하면서 확대하거나 축소한다. */
@@ -281,20 +326,25 @@ final class RouteVideo {
         Graphics2D g = frame.createGraphics();
         Theme.smooth(g);
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        AffineTransform view = new AffineTransform(scale, 0, 0, scale, w / 2.0 - cameraX * scale, h / 2.0 - cameraY * scale);
-        AffineTransform image = new AffineTransform(view);
-        boolean small = scale <= 0.5;
-        if (small) image.scale(2, 2);
-        g.drawImage(small ? half : map, image, null);
+        double[] at;
+        if (flight != null) {
+            at = flight.paint(g, frame, x, y, meters);
+        } else {
+            AffineTransform view = new AffineTransform(scale, 0, 0, scale, w / 2.0 - cameraX * scale, h / 2.0 - cameraY * scale);
+            AffineTransform image = new AffineTransform(view);
+            boolean small = scale <= 0.5;
+            if (small) image.scale(2, 2);
+            g.drawImage(small ? half : map, image, null);
 
-        Shape route = whole.createTransformedShape(view);
-        line(g, route, 8, new Color(255, 255, 255, 200));
-        line(g, route, 4, new Color(LINE.getRed(), LINE.getGreen(), LINE.getBlue(), 90));
-        Path2D walked = new Path2D.Double(done);
-        walked.lineTo(x, y);
-        line(g, walked.createTransformedShape(view), 6, LINE);
-        double[] at = {x, y};
-        view.transform(at, 0, at, 0, 1);
+            Shape route = whole.createTransformedShape(view);
+            line(g, route, 8, new Color(255, 255, 255, 200));
+            line(g, route, 4, new Color(LINE.getRed(), LINE.getGreen(), LINE.getBlue(), 90));
+            Path2D walked = new Path2D.Double(done);
+            walked.lineTo(x, y);
+            line(g, walked.createTransformedShape(view), 6, LINE);
+            at = new double[] {x, y};
+            view.transform(at, 0, at, 0, 1);
+        }
         double bounce = step == 0 ? 0 : Math.abs(Math.sin(step * Math.PI / 7)) * 5;
         avatar(g, at[0], at[1], bounce);
         heading(g);
@@ -306,7 +356,7 @@ final class RouteVideo {
         out.add(frame);
     }
 
-    private static void line(Graphics2D g, Shape shape, float width, Color color) {
+    static void line(Graphics2D g, Shape shape, float width, Color color) {
         g.setStroke(new BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.setColor(color);
         g.draw(shape);

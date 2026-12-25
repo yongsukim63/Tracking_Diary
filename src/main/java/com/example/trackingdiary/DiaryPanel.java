@@ -83,7 +83,7 @@ final class DiaryPanel extends JPanel {
     private boolean loading;
 
     /** 영상 줄의 단추가 하는 일. */
-    record VideoActions(Consumer<Path> play, Consumer<Path> copy, Consumer<Path> remove) {}
+    record VideoActions(Runnable add, Consumer<Path> play, Consumer<Path> copy, Consumer<Path> remove) {}
 
     /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
     DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove,
@@ -198,7 +198,7 @@ final class DiaryPanel extends JPanel {
         headingRow.add(heading, BorderLayout.WEST);
         JButton blogButton = new JButton("블로그에 올리기");
         blogButton.setFont(Theme.font(Font.PLAIN, 12));
-        blogButton.setToolTipText("이 일지의 글과 사진을 네이버 블로그에 옮깁니다");
+        blogButton.setToolTipText("이 일지의 글과 사진을 네이버 블로그나 구글 블로그에 옮깁니다");
         blogButton.addActionListener(e -> onBlog.run());
         JPanel headingButtons = new JPanel(new BorderLayout(6, 0));
         headingButtons.setOpaque(false);
@@ -360,8 +360,8 @@ final class DiaryPanel extends JPanel {
         templateButton.setVisible(selected == null);
         photos.show(record.photos());
         videoList.removeAll();
+        videoList.add(videoHeading(record.videos().size()));
         for (Path video : record.videos()) videoList.add(videoRow(video));
-        videoList.setVisible(!record.videos().isEmpty());
         revalidate();
         repaint();
     }
@@ -401,11 +401,27 @@ final class DiaryPanel extends JPanel {
         });
     }
 
+    private JComponent videoHeading(int count) {
+        JLabel label = new JLabel(count == 0 ? "영상" : "영상 " + count + "개");
+        label.setFont(Theme.font(Font.PLAIN, 12));
+        label.setForeground(Theme.MUTED);
+        JButton add = new JButton("영상 추가");
+        add.setFont(Theme.font(Font.PLAIN, 12));
+        add.setToolTipText("구글어스나 휴대폰으로 만든 영상을 이 날짜에 넣습니다. 경로 영상은 지도 화면의 '영상 만들기'로 만듭니다");
+        add.addActionListener(e -> videoActions.add.run());
+        JPanel row = new JPanel(new BorderLayout(8, 0));
+        row.setOpaque(false);
+        row.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
+        row.add(label, BorderLayout.CENTER);
+        row.add(add, BorderLayout.EAST);
+        return row;
+    }
+
     private JComponent videoRow(Path video) {
-        String name = video.getFileName().toString().replaceFirst("(?i)\\.mp4$", "");
+        String name = video.getFileName().toString().replaceFirst("\\.[^.]*$", "");
         JLabel label = new JLabel();
         label.putClientProperty("html.disable", true);
-        label.setText("▶ 영상  " + name);
+        label.setText("▶ " + name);
         label.setToolTipText(name + " · 클릭하면 재생합니다");
         label.setFont(Theme.font(Font.PLAIN, 13));
         label.setForeground(Theme.ACCENT);

@@ -334,10 +334,12 @@ final class MapView extends JComponent {
         return TILE * (double) (1L << zoom);
     }
 
-    /** 화면에 띄우지 않고 지도와 지명만 그린 그림. 타일을 모두 받을 때까지 기다린다. */
+    /** 화면에 띄우지 않고 그린 지도 그림. 타일을 모두 받을 때까지 기다린다.
+     *  @param names 지명도 그릴지 */
     static BufferedImage still(TileSource source, MapSettings settings, double centerX, double centerY, int zoom,
-                               int width, int height) throws IOException {
+                               int width, int height, boolean names) throws IOException {
         MapView view = new MapView(source, settings, s -> {}, (files, index) -> {});
+        view.unnamed = !names;
         try {
             return view.still(centerX, centerY, zoom, width, height);
         } finally {
@@ -345,6 +347,9 @@ final class MapView extends JComponent {
             if (view.offline != null) view.offline.close();
         }
     }
+
+    /** 지명을 읽지도 그리지도 않는다. */
+    private volatile boolean unnamed;
 
     private BufferedImage still(double x, double y, int newZoom, int width, int height) throws IOException {
         setSize(width, height);
@@ -364,6 +369,7 @@ final class MapView extends JComponent {
         for (TileKey key : visible) {
             parts.put(key, workers.submit(() -> {
                 BufferedImage image = render(key, settings, 1).image;
+                if (unnamed) return image;
                 for (LabelKey k : labelKeys(key)) { // 타일이 많으면 곧 메모리에서 밀려나므로 바로 지명을 뽑는다.
                     List<MapStyle.Label> names = readLabels(k);
                     if (names == null) continue;
@@ -385,7 +391,7 @@ final class MapView extends JComponent {
             throw new IOException("지도를 받지 못했습니다. 인터넷 연결을 확인하거나 다른 지도를 골라 주세요.", e.getCause());
         }
         labels.putAll(found);
-        paintLabels(g, left, top, new ArrayList<>());
+        if (!unnamed) paintLabels(g, left, top, new ArrayList<>());
         g.dispose();
         return result;
     }
@@ -525,7 +531,7 @@ final class MapView extends JComponent {
         if (chosen.base() == MapSource.MAPSFORGE) {
             return new Rendered(offline(chosen.offline(), scale).render(key), false);
         }
-        if (chosen.base() == MapSource.SATELLITE) {
+        if (chosen.base() == MapSource.SATELLITE && !unnamed) {
             try {
                 source.load(MapSource.OPENFREEMAP, key.data(MapSource.OPENFREEMAP));
             } catch (IOException e) {

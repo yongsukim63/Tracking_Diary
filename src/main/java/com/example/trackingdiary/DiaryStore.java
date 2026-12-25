@@ -44,6 +44,7 @@ public final class DiaryStore {
     private static final Comparator<Track> BY_START = Comparator.comparing(
             t -> t.summary() == null ? null : t.summary().start(), Comparator.nullsLast(Comparator.naturalOrder()));
 
+    static final List<String> VIDEOS = List.of("mp4", "mov", "m4v", "avi", "wmv", "mkv", "webm");
     static final String FORM = ".form";
     private static final String DIARY_FILE = "diary.txt";
     private static final String DIARY_FORM = "diary" + FORM;
@@ -366,7 +367,19 @@ public final class DiaryStore {
     }
 
     public List<Path> videos(LocalDate date) throws IOException {
-        return files(dir(date), f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".mp4"));
+        return files(dir(date), DiaryStore::isVideo);
+    }
+
+    static boolean isVideo(Path file) {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        return VIDEOS.contains(name.substring(name.lastIndexOf('.') + 1));
+    }
+
+    /** 다른 곳에서 만든 영상의 사본을 보관한다. 같은 영상이 이미 있으면 false. */
+    boolean addVideo(LocalDate date, Path source) throws IOException {
+        String name = source.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        return keep(dir(date), source, videos(date), name.substring(0, dot), name.substring(dot)) != null;
     }
 
     /** 새 영상을 저장할, 겹치지 않는 파일 이름. */

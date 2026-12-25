@@ -41,6 +41,7 @@ final class VideoDialog extends JDialog {
     private final List<Path> photos;
     private Me me;
     private final JTextField title;
+    private final JComboBox<String> kind = new JComboBox<>(new String[] {"3D (산을 입체로)", "평면 지도"});
     private final JComboBox<String> length = new JComboBox<>(new String[] {"짧게 (20초)", "보통 (40초)", "길게 (80초)"});
     private final JComboBox<String> shape = new JComboBox<>(new String[] {"가로 (1280×720)", "세로 (720×1280)"});
     private final JComboBox<String> background;
@@ -80,13 +81,15 @@ final class VideoDialog extends JDialog {
         JPanel face = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         face.add(preview);
         face.add(choose);
+        choose.setVisible(me.avatar() == null); // 내 설정에 등록한 사진이 있으면 그것을 쓴다.
         row(form, 0, "프로필", face);
         row(form, 1, "제목", title);
-        row(form, 2, "길이", length);
-        row(form, 3, "모양", shape);
-        row(form, 4, "지도", background);
-        row(form, 5, "사진", usePhotos);
-        for (JComponent input : List.of(title, background, length, shape, usePhotos)) input.setFont(Theme.font(Font.PLAIN, 13));
+        row(form, 2, "보기", kind);
+        row(form, 3, "길이", length);
+        row(form, 4, "모양", shape);
+        row(form, 5, "지도", background);
+        row(form, 6, "사진", usePhotos);
+        for (JComponent input : List.of(title, kind, background, length, shape, usePhotos)) input.setFont(Theme.font(Font.PLAIN, 13));
 
         bar.setVisible(false);
         status.setFont(Theme.font(Font.PLAIN, 12));
@@ -141,6 +144,7 @@ final class VideoDialog extends JDialog {
             me = new Me(me.name(), Me.crop(chooser.getSelectedFile().toPath()));
             me.save(folder);
             preview.show(me.avatar());
+            choose.setVisible(false);
         } catch (IOException e) {
             JOptionPane.showMessageDialog(this, "사진을 쓸 수 없습니다: " + e.getMessage(), getTitle(), JOptionPane.WARNING_MESSAGE);
         }
@@ -151,11 +155,12 @@ final class VideoDialog extends JDialog {
         boolean wide = shape.getSelectedIndex() == 0;
         int seconds = new int[] {20, 40, 80}[length.getSelectedIndex()];
         RouteVideo.Options options = new RouteVideo.Options(wide ? 1280 : 720, wide ? 720 : 1280, seconds, me.avatar(),
-                title.getText().isBlank() ? "나의 기록" : title.getText().strip(), me.name().isEmpty() ? subtitle : me.name() + "  ·  " + subtitle);
+                title.getText().isBlank() ? "나의 기록" : title.getText().strip(), me.name().isEmpty() ? subtitle : me.name() + "  ·  " + subtitle,
+                kind.getSelectedIndex() == 0);
         MapSettings used = background.getSelectedIndex() == 0 ? settings.withBase(MapSource.SATELLITE) : settings;
         List<Path> chosen = usePhotos.isSelected() ? photos : List.of();
         working(true);
-        status.setText("지도를 받는 중…");
+        status.setText("지도와 고도 자료를 받는 중…");
         bar.setValue(0);
         long started = System.nanoTime();
         worker = new SwingWorker<>() {
@@ -202,7 +207,7 @@ final class VideoDialog extends JDialog {
     private void working(boolean on) {
         bar.setVisible(on);
         open.setVisible(false);
-        for (JComponent part : List.of(choose, title, length, shape, background, create)) part.setEnabled(!on);
+        for (JComponent part : List.of(choose, title, kind, length, shape, background, create)) part.setEnabled(!on);
         usePhotos.setEnabled(!on && !photos.isEmpty());
         close.setText(on ? "취소" : "닫기");
         pack();

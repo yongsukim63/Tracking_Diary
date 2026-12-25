@@ -65,7 +65,7 @@ final class MainFrame extends JFrame {
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
     private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack,
             this::matchTime, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes,
-            this::openBlog, new DiaryPanel.VideoActions(this::playVideo, this::copyVideo, this::removeVideo));
+            this::openBlog, new DiaryPanel.VideoActions(this::chooseVideos, this::playVideo, this::copyVideo, this::removeVideo));
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final MapPanel map;
@@ -1050,6 +1050,33 @@ final class MainFrame extends JFrame {
         showMe();
     }
 
+    private void chooseVideos() {
+        JFileChooser chooser = new FolderChooser(store.root(), "video-in");
+        chooser.setDialogTitle("영상 추가");
+        chooser.setMultiSelectionEnabled(true);
+        chooser.setFileFilter(new FileNameExtensionFilter("영상 (MP4, MOV, AVI, WMV, MKV 등)", DiaryStore.VIDEOS.toArray(String[]::new)));
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) importVideos(Arrays.asList(chooser.getSelectedFiles()));
+    }
+
+    /** 선택한 날짜에 영상 사본을 보관한다. */
+    private void importVideos(List<File> files) {
+        List<File> videos = files.stream().filter(f -> DiaryStore.isVideo(f.toPath())).toList();
+        if (videos.isEmpty()) {
+            diary.setStatus("추가할 수 있는 영상 파일이 아닙니다.");
+            return;
+        }
+        if (!save()) return;
+        LocalDate date = selected;
+        busy("영상을 추가하는 중…", () -> {
+            int added = 0;
+            for (File file : videos) if (store.addVideo(date, file.toPath())) added++;
+            return added;
+        }, added -> {
+            loadMonth();
+            diary.setStatus(added == 0 ? "이미 넣은 영상입니다." : date + "에 영상 " + added + "개를 추가했습니다.");
+        });
+    }
+
     private void playVideo(Path video) {
         try {
             Desktop.getDesktop().open(video.toFile());
@@ -1061,11 +1088,12 @@ final class MainFrame extends JFrame {
     private void copyVideo(Path video) {
         JFileChooser chooser = new FolderChooser(store.root(), "video");
         chooser.setDialogTitle("영상 내보내기");
-        chooser.setFileFilter(new FileNameExtensionFilter("영상 (*.mp4)", "mp4"));
-        chooser.setSelectedFile(new File(selected + " " + video.getFileName()));
+        String name = video.getFileName().toString(), extension = name.substring(name.lastIndexOf('.'));
+        chooser.setFileFilter(new FileNameExtensionFilter("영상 (*" + extension + ")", extension.substring(1)));
+        chooser.setSelectedFile(new File(selected + " " + name));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         String path = chooser.getSelectedFile().getPath();
-        Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(".mp4") ? path : path + ".mp4");
+        Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(extension.toLowerCase(Locale.ROOT)) ? path : path + extension);
         if (Files.exists(file) && !confirm(file.getFileName() + "\n이미 있는 파일입니다. 바꿀까요?")) return;
         busy("영상을 내보내는 중…", () -> {
             if (Files.exists(file) && Files.isSameFile(video, file)) return file;
@@ -1115,7 +1143,9 @@ final class MainFrame extends JFrame {
             try {
                 List<File> files = (List<File>) support.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
                 List<File> photos = files.stream().filter(f -> Photos.isPhoto(f.toPath())).toList();
-                List<File> tracks = files.stream().filter(f -> !photos.contains(f)).toList();
+                List<File> tracks = files.stream().filter(f -> !photos.contains(f) && !DiaryStore.isVideo(f.toPath())).toList();
+                List<File> videos = files.stream().filter(f -> DiaryStore.isVideo(f.toPath())).toList();
+                if (!videos.isEmpty()) SwingUtilities.invokeLater(() -> importVideos(videos)); // 탐색기를 붙잡아 두지 않는다.
                 if (!photos.isEmpty()) importPhotos(photos);
                 if (!tracks.isEmpty()) importFiles(tracks);
                 return true;

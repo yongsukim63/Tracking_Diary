@@ -31,11 +31,12 @@ import org.jcodec.containers.mp4.muxer.MP4Muxer;
 
 /** H.264 영상(MP4)을 쓴다. 1초씩 나눠 여러 코어에서 압축한다. */
 final class VideoFile implements AutoCloseable {
-    /** 기본값(20)으로 압축하면 색이 한쪽으로 밀려 화면이 붉어진다. 14부터 눈에 띄지 않는다. */
+    /** 기본값(20)으로 압축하면 색이 한쪽으로 밀려 화면이 붉어진다. 14부터 눈에 띄지 않는다.
+     *  앞 화면과의 차이만 적는 그림은 거칠게 해도 색이 밀리지 않아 용량을 줄인다. */
     private static final RateControl QUALITY = new RateControl() {
         @Override
         public int startPicture(Size size, int maxSize, SliceType type) {
-            return 14;
+            return type == SliceType.I ? 14 : 22;
         }
 
         @Override

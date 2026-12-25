@@ -415,18 +415,55 @@ class TrackingDiaryTest {
     }
 
     @Test
-    void remembersFolders() throws IOException {
+    void readsTerrainHeights() {
+        assertEquals(836.5, Terrain.height((32768 + 836) / 256 << 16 | (32768 + 836) % 256 << 8 | 128), 0.001);
+        assertEquals(0, Terrain.height(0), "바다 밑은 0으로 본다");
+        float[] land = new float[49];
+        java.util.Arrays.fill(land, 100);
+        land[24] = 900;
+        land[16] = 250;
+        Terrain.flatten(land, 7);
+        assertEquals(100, land[24], "바늘처럼 솟은 오류는 낮춘다");
+        assertEquals(250, land[16], "봉우리는 그대로 둔다");
+    }
+
+    @Test
+    void placesCameraOverTarget() {
+        Terrain.Camera camera = new Terrain.Camera(100, 200, 50, Math.PI / 2, 1000, 400, 900, 400); // 동쪽을 본다.
+        double depth = camera.depth(100, 200);
+        assertEquals(1000, depth, 1e-6);
+        assertEquals(400, camera.row(50, depth), 1e-6);
+        assertEquals(0, camera.column(100, 200, depth), 1e-6);
+        assertTrue(camera.column(100, 300, depth) > 0, "남쪽은 오른쪽에 온다");
+        assertTrue(camera.row(150, depth) < 400, "높은 곳은 위에 온다");
+    }
+
+    @Test
+    void addsVideosFromElsewhere() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2024, 5, 1);
+        Path clip = Files.writeString(temp.resolve("구글어스.MOV"), "영상");
+        assertTrue(store.addVideo(day, clip));
+        assertFalse(store.addVideo(day, clip), "같은 영상은 한 번만 넣는다");
+        assertEquals(List.of("구글어스.MOV"), store.videos(day).stream().map(f -> f.getFileName().toString()).toList());
+        assertFalse(DiaryStore.isVideo(Path.of("메모.txt")));
+    }
+
+    @Test
+    void remembersFolders() throws Exception {
         Path root = temp.resolve("store"), photos = Files.createDirectories(temp.resolve("내 사진")), excel = Files.createDirectories(temp.resolve("엑셀"));
-        java.io.File home = new FolderChooser(root, "photo").getCurrentDirectory();
-        for (Path folder : List.of(photos, excel)) {
-            FolderChooser chooser = new FolderChooser(root, folder == photos ? "photo" : "excel");
-            chooser.setSelectedFile(folder.resolve("a.jpg").toFile());
-            chooser.approveSelection();
-        }
-        assertEquals(photos.toFile(), new FolderChooser(root, "photo").getCurrentDirectory());
-        assertEquals(excel.toFile(), new FolderChooser(root, "excel").getCurrentDirectory());
-        Files.delete(photos);
-        assertEquals(home, new FolderChooser(root, "photo").getCurrentDirectory(), "없어진 폴더는 쓰지 않는다");
+        javax.swing.SwingUtilities.invokeAndWait(() -> { // 파일 창은 화면 스레드에서만 만들 수 있다.
+            java.io.File home = new FolderChooser(root, "photo").getCurrentDirectory();
+            for (Path folder : List.of(photos, excel)) {
+                FolderChooser chooser = new FolderChooser(root, folder == photos ? "photo" : "excel");
+                chooser.setSelectedFile(folder.resolve("a.jpg").toFile());
+                chooser.approveSelection();
+            }
+            assertEquals(photos.toFile(), new FolderChooser(root, "photo").getCurrentDirectory());
+            assertEquals(excel.toFile(), new FolderChooser(root, "excel").getCurrentDirectory());
+            assertTrue(photos.toFile().delete());
+            assertEquals(home, new FolderChooser(root, "photo").getCurrentDirectory(), "없어진 폴더는 쓰지 않는다");
+        });
     }
 
     @Test
