@@ -576,6 +576,36 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void putsNoticeKindInName() {
+        for (String[] row : new String[][] {
+                {"행산 공지 도구야", "야등", "행산 공지 야등 도구야"}, {"행산 공지 야등 도구야", "근교", "행산 공지 근교 도구야"},
+                {"행산 공지 야등 도구야", "야등", "행산 공지 야등 도구야"}, {"행산 공지 야등 도구야", "비공지", "행산 공지 도구야"},
+                {"행산 공지 해외 후지산", "해외원정", "행산 공지 해외원정 후지산"}, {"천지 공지 우면산 야등", "야등", "천지 공지 야등 우면산"},
+                {"행산 공지", "원정", "행산 공지 원정"}, {"행산 도구야", "야등", "행산 야등 도구야"},
+                {"(행산) 근교 관악산", "원정", "(행산) 원정 관악산"}, {"행산 야등 도구야", "비공지", "행산 도구야"}, {"행산 관악산 야등", "야등", "행산 야등 관악산"},
+                {"천지 우면산", "야등", "천지 야등 우면산"}, {"우면산", "야등", "야등 우면산"}, {"야등 우면산", "비공지", "우면산"}, {"팔공지맥1구간", "원정", "원정 팔공지맥1구간"},
+                {"행산 공지 도구야", "야", "행산 공지 도구야"}, {"", "야등", "야등"}, {"", "비공지", ""}}) {
+            assertEquals(row[2], DiaryForm.nameWithKind(row[0], row[1]), row[0] + " + " + row[1]);
+        }
+    }
+
+    @Test
+    void putsClubAndNoticeInName() {
+        DiaryForm.Field club = DiaryForm.Field.CLUB, notice = DiaryForm.Field.NOTICE;
+        for (Object[] row : new Object[][] {
+                {"도구야", club, "행산", "행산 도구야"}, {"행산 공지 야등 도구야", club, "(행산)", "(행산) 공지 야등 도구야"},
+                {"행산 공지 야등 도구야", club, "개인", "공지 야등 도구야"}, {"행산 도구야", club, "행", "행산 도구야"},
+                {"행산 도구야", notice, "공지", "행산 공지 도구야"}, {"행산 야등 도구야", notice, "공지", "행산 공지 야등 도구야"},
+                {"우면산", notice, "공지", "공지 우면산"}, {"행산 공지 야등 도구야", notice, "비공지", "행산 야등 도구야"},
+                {"팔공지맥", notice, "비공지", "팔공지맥"}, {"", club, "행산", "행산"}, {"", notice, "비공지", ""}}) {
+            DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, (String) row[0]).with((DiaryForm.Field) row[1], (String) row[2]);
+            assertEquals(row[3], form.nameWith((DiaryForm.Field) row[1]), row[0] + " + " + row[2]);
+        }
+        assertEquals("행산 공지 근교 관악산", DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 관악산").with(DiaryForm.Field.NOTICE_KIND, "근교")
+                .with(notice, "공지").nameWith(notice), "골라 둔 공지종류도 함께 넣는다");
+    }
+
+    @Test
     void scoresHangsanJournals() {
         for (Object[] row : new Object[][] {
                 {"행산 공지 야등 도구야", "일반", 1, 1}, {"행산 도구야", "일반", 0, 1}, {"행산 공지 해외원정 후지산", "일반", 2, 2},

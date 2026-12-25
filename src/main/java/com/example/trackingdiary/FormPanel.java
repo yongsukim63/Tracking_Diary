@@ -77,7 +77,7 @@ final class FormPanel extends JPanel {
         score("산행점수", hikeScore, 2, "이 일지까지 쌓인 행산 산행점수입니다. 행산 산행 1점, 해외원정 2점, 정기산행은 1점 추가");
         remark(10);
         for (Field field : DiaryForm.DERIVED) {
-            texts.get(field).setToolTipText("운동명에 따라 채워지며, 직접 고칠 수도 있습니다");
+            texts.get(field).setToolTipText("운동명에 적으면 따라 채워지고, 여기서 고르면 운동명에도 들어갑니다");
         }
     }
 
@@ -193,20 +193,36 @@ final class FormPanel extends JPanel {
     private void changed(Field field) {
         if (loading) return;
         if (field == Field.NAME) followName();
+        if (DiaryForm.DERIVED.contains(field)) putInName(field);
         showState();
         onEdit.accept(field);
     }
 
-    /** 운동명을 고치면 소속, 공지, 공지종류도 맞춘다. 직접 고친 칸은 그대로 둔다. */
+    /** 운동명을 고치면 소속, 공지, 공지종류도 맞춘다. 직접 고친 칸은 운동명에 새 값을 적었을 때만 바꾼다. */
     private void followName() {
         DiaryForm next = DiaryForm.EMPTY.with(Field.NAME, texts.get(Field.NAME).getText());
         loading = true;
         for (Field field : DiaryForm.DERIVED) {
             JTextComponent input = texts.get(field);
-            if (input.getText().isBlank() || input.getText().equals(named.derived(field))) input.setText(next.derived(field));
+            String before = named.derived(field), now = next.derived(field);
+            boolean written = !now.equals(before) && !List.of("", "개인", "비공지").contains(now);
+            if (written || input.getText().isBlank() || input.getText().equals(before)) input.setText(now);
         }
         loading = false;
         named = next;
+    }
+
+    /** 고른 소속, 공지, 공지종류를 운동명에 넣는다. */
+    private void putInName(Field field) {
+        JTextComponent input = texts.get(Field.NAME);
+        DiaryForm form = DiaryForm.EMPTY.with(Field.NAME, input.getText());
+        for (Field each : DiaryForm.DERIVED) form = form.with(each, texts.get(each).getText());
+        String name = form.nameWith(field);
+        if (name.equals(form.get(Field.NAME)) || name.equals(input.getText())) return;
+        loading = true; // 운동명을 따라 칸을 다시 바꾸지 않게 한다.
+        input.setText(name);
+        loading = false;
+        named = DiaryForm.EMPTY.with(Field.NAME, name);
     }
 
     /** 알아볼 수 없는 값을 붉게 표시한다. */

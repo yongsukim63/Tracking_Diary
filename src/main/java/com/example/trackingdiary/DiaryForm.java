@@ -3,6 +3,7 @@ package com.example.trackingdiary;
 import java.time.DateTimeException;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
@@ -138,6 +139,51 @@ record DiaryForm(Map<Field, String> values) {
     /** 직접 적은 값, 없으면 운동명으로 정해지는 값. */
     String shown(Field field) {
         return get(field).isEmpty() ? derived(field) : get(field);
+    }
+
+    /** 고른 소속, 공지, 공지종류를 운동명에 넣는다. 운동명은 "소속 공지 공지종류 나머지" 차례로 적는다.
+     *  개인과 비공지는 적지 않고 있던 낱말을 뺀다. 목록에 없는 값이면 그대로 둔다. */
+    String nameWith(Field field) {
+        String name = get(Field.NAME), value = get(field);
+        if (field == Field.NOTICE_KIND) return nameWithKind(name, value);
+        if (!(field == Field.CLUB ? CLUBS : NOTICES).contains(value) || value.equals(derived(field))) return name;
+        List<String> words = words(name);
+        boolean club = !words.isEmpty() && CLUBS.contains(words.get(0));
+        if (field == Field.CLUB) {
+            if (club) words.remove(0);
+            if (!value.equals("개인")) words.add(0, value);
+        } else if (value.equals("비공지")) {
+            words.removeIf("공지"::equals);
+        } else {
+            words.add(club ? 1 : 0, value);
+            String kind = shown(Field.NOTICE_KIND);
+            if (!kind.equals("비공지")) return nameWithKind(String.join(" ", words), kind);
+        }
+        return String.join(" ", words);
+    }
+
+    private static List<String> words(String name) {
+        return new ArrayList<>(name.isBlank() ? List.of() : List.of(name.strip().split("\\s+")));
+    }
+
+    /** 운동명의 '공지' 뒤에, 없으면 소속 뒤나 맨 앞에 공지종류를 넣는다.
+     *  이미 있던 종류는 바꾸고, 비공지면 뺀다. 모르는 종류면 그대로 둔다. */
+    static String nameWithKind(String name, String kind) {
+        if (!NOTICE_KINDS.contains(kind)) return name;
+        List<String> words = words(name);
+        int before = words.indexOf("공지");
+        if (before < 0 && !words.isEmpty() && CLUBS.contains(words.get(0))) before = 0;
+        int next = before + 1;
+        boolean none = kind.equals("비공지");
+        if (next < words.size() && (NOTICE_KINDS.contains(words.get(next)) || !none && words.get(next).equals("해외"))) words.remove(next);
+        if (!none) {
+            // "공지 우면산 야등"처럼 뒤에 따로 적은 종류는 앞으로 옮긴다.
+            int later = words.lastIndexOf(kind);
+            if (later > before) words.remove(later);
+            words.add(next, kind);
+        }
+        String result = String.join(" ", words);
+        return result.equals(String.join(" ", words(name))) ? name : result;
     }
 
     /** 이 일지의 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정과 교육산행은 2점, 공지가 아닌 교육산행은 1점. */
