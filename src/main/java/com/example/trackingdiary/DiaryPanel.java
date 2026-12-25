@@ -9,6 +9,7 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
@@ -75,6 +76,7 @@ final class DiaryPanel extends JPanel {
     private final JButton placeButton = new JButton();
     private final JButton templateButton = new JButton("산행기 양식 넣기");
     private final Consumer<DiaryStore.Track> onRemove;
+    private final Consumer<DiaryStore.Track> onExport;
     private final Consumer<DiaryStore.Track> onMatchTime;
     private final Consumer<DiaryStore.Track> onJoin;
     private final Consumer<List<DiaryStore.Track>> onOpenMap;
@@ -87,7 +89,7 @@ final class DiaryPanel extends JPanel {
     record VideoActions(Runnable make, Runnable add, Consumer<Path> play, Consumer<Path> copy, Consumer<Path> remove) {}
 
     /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
-    DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove,
+    DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove, Consumer<DiaryStore.Track> onExport,
                Consumer<DiaryStore.Track> onMatchTime, Consumer<DiaryStore.Track> onJoin, Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
                Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes, Runnable onBlog,
                VideoActions videoActions) {
@@ -99,6 +101,7 @@ final class DiaryPanel extends JPanel {
         this.videoActions = videoActions;
         this.onSelectDiary = onSelectDiary;
         this.onRemove = onRemove;
+        this.onExport = onExport;
         this.onMatchTime = onMatchTime;
         this.onJoin = onJoin;
         this.onOpenMap = onOpenMap;
@@ -474,6 +477,16 @@ final class DiaryPanel extends JPanel {
         return row;
     }
 
+    /** 경로의 거리와 시간이 가려지지 않게 좌우 여백을 줄인 단추. */
+    private static JButton trackButton(String text, String help, Runnable action) {
+        JButton button = new JButton(text);
+        button.setFont(Theme.font(Font.PLAIN, 12));
+        button.setMargin(new Insets(2, 5, 2, 5));
+        button.setToolTipText(help);
+        button.addActionListener(e -> action.run());
+        return button;
+    }
+
     private JComponent trackRow(DiaryStore.Track track, String number) {
         TrackSummary t = track.summary();
         String text;
@@ -498,21 +511,16 @@ final class DiaryPanel extends JPanel {
             onClick(label, () -> onOpenMap.accept(List.of(track)));
         }
 
-        JButton remove = new JButton("삭제");
-        remove.setFont(Theme.font(Font.PLAIN, 12));
-        remove.setToolTipText("이 날짜에서 GPX 기록 삭제");
-        remove.addActionListener(e -> onRemove.accept(track));
-
-        JPanel buttons = new JPanel(new BorderLayout(6, 0));
+        JPanel buttons = new JPanel();
+        buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
         buttons.setOpaque(false);
         if (t != null && t.hasTime()) {
-            JButton match = new JButton("시각 맞추기");
-            match.setFont(Theme.font(Font.PLAIN, 12));
-            match.setToolTipText("일지의 날짜와 시작·종료 시각을 GPX에 기록된 값으로 바꿉니다");
-            match.addActionListener(e -> onMatchTime.accept(track));
-            buttons.add(match, BorderLayout.CENTER);
+            buttons.add(trackButton("시각 맞추기", "일지의 날짜와 시작·종료 시각을 GPX에 기록된 값으로 바꿉니다", () -> onMatchTime.accept(track)));
+            buttons.add(Box.createHorizontalStrut(4));
         }
-        buttons.add(remove, BorderLayout.EAST);
+        buttons.add(trackButton("내보내기", "GPX 파일을 다른 폴더에 저장합니다", () -> onExport.accept(track)));
+        buttons.add(Box.createHorizontalStrut(4));
+        buttons.add(trackButton("삭제", "이 날짜에서 GPX 기록 삭제", () -> onRemove.accept(track)));
 
         JPanel row = new JPanel(new BorderLayout(8, 0));
         row.setOpaque(false);

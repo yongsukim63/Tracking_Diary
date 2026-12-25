@@ -496,6 +496,7 @@ class TrackingDiaryTest {
     private static void hike(DiaryStore store, String date, String name, String type, String km, String feature) throws IOException {
         store.addJournal(LocalDate.parse(date), "", DiaryForm.EMPTY.with(DiaryForm.Field.NAME, name).with(DiaryForm.Field.TYPE, type)
                 .with(DiaryForm.Field.DISTANCE, km).with(DiaryForm.Field.START, "23:00").with(DiaryForm.Field.END, "01:00:30")
+                .with(DiaryForm.Field.ASCENT, type.equals("등산") ? "512" : "").with(DiaryForm.Field.DESCENT, type.equals("등산") ? "498" : "")
                 .with(DiaryForm.Field.FEATURE, feature));
     }
 
@@ -525,6 +526,12 @@ class TrackingDiaryTest {
                 "8", "8", "8", "8", "8", "18", "일반", ""), cells(all, 4, 0, 21));
         assertEquals(List.of("20", "0", "0", "0", "0", "38", "일반", "2", "28", "1", "8", "1", "8", "8", "1", "8", "1", "1", "0", "0"),
                 cells(all, 5, 13, 33), "달의 마지막 줄에 그달의 합계를 적는다");
+        assertEquals(List.of("상승고도(m)", "하강고도(m)"), cells(all, 3, 41, 43));
+        assertEquals(List.of("512", "498"), cells(all, 4, 41, 43));
+        assertEquals(List.of("", ""), cells(all, 5, 41, 43));
+        assertEquals(List.of("특징", "상승고도(m)", "하강고도(m)"), cells(club, 1, 15, 18));
+        assertEquals(List.of("512", "498"), cells(club, 2, 16, 18));
+        assertEquals(List.of("512", "498"), cells(notice, 2, 15, 17));
         assertEquals(8, all.rows().size(), "운동을 적지 않은 하루 일기는 넣지 않는다");
 
         assertEquals(6, club.rows().size(), "행산 시트에는 그 전의 산행도 넣는다");

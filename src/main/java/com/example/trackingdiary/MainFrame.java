@@ -69,7 +69,7 @@ final class MainFrame extends JFrame {
     private final Storage storage;
     private final ShoeStore shoes;
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
-    private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack,
+    private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack, this::exportTrack,
             this::matchTime, this::joinTrack, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes,
             this::openBlog, new DiaryPanel.VideoActions(this::makeDiaryVideo, this::chooseVideos, this::playVideo, this::copyVideo, this::removeVideo));
     private final CardLayout cards = new CardLayout();
@@ -1487,6 +1487,27 @@ final class MainFrame extends JFrame {
             Desktop.getDesktop().open(video.toFile());
         } catch (IOException | IllegalArgumentException | UnsupportedOperationException e) {
             diary.setStatus("영상을 열지 못했습니다: " + video);
+        }
+    }
+
+    /** 보관한 GPX 파일을 그대로 다른 폴더에 저장한다. */
+    private void exportTrack(DiaryStore.Track gpx) {
+        String date = selected.toString(), name = gpx.fileName();
+        JFileChooser chooser = new FolderChooser(store.root(), "gpx-save");
+        chooser.setDialogTitle("GPX 내보내기");
+        chooser.setFileFilter(new FileNameExtensionFilter("GPX 파일 (*.gpx)", "gpx"));
+        chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), (name.contains(date) ? name : date + " " + name) + ".gpx"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        String path = chooser.getSelectedFile().getPath();
+        Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(".gpx") ? path : path + ".gpx");
+        if (Files.exists(file) && !confirm(file.getFileName() + "\n이미 있는 파일입니다. 바꿀까요?")) return;
+        try {
+            if (!Files.exists(file) || !Files.isSameFile(gpx.file(), file)) {
+                Files.copy(gpx.file(), file, StandardCopyOption.REPLACE_EXISTING);
+            }
+            diary.setStatus("GPX 파일을 저장했습니다: " + file);
+        } catch (IOException e) {
+            warn("GPX 파일을 저장하지 못했습니다.\n" + e.getMessage());
         }
     }
 

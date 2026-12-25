@@ -4,6 +4,7 @@ import com.example.trackingdiary.DiaryForm.Field;
 import com.example.trackingdiary.ExcelFile.Cell;
 import com.example.trackingdiary.ExcelFile.Style;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -20,13 +21,14 @@ final class ExcelLog {
     private static final List<String> SUMS = List.of("운동회수", "전체운동", "맨발횟수", "전체맨발", "산행횟수", "전체산행",
             "행산산행거리", "행산산행회수", "행산공지거리", "행산공지회수", "야등공지횟수", "원정공지횟수", "근교공지횟수",
             "천지산행횟수", "천지전체", "그린산행횟수", "근교공지횟수", "원정공지횟수", "야등공지횟수", "천지공지횟수", "천지공지");
+    private static final String[] CLIMB = {"상승고도(m)", "하강고도(m)"};
     /** 달마다 적는 합계의 수. 뒤의 천지와 그린은 맨 위 누적에만 적는다. */
     private static final int MONTHLY = 13;
     private static final Set<Integer> KILOMETERS = Set.of(1, 3, 5, 6, 8, 14, 20);
     private static final Set<Integer> RED = Set.of(0, 7, 9, 10, 11, 12, 13, 17);
     private static final int[] ALL_WIDTHS = {9, 12, 9, 8, 9, 11, 44, 10, 13, 13, 7, 7, 13, 10, 10, 10, 10, 10, 12, 11,
-            11, 12, 11, 12, 11, 12, 14, 14, 14, 14, 14, 14, 14, 14, 12, 14, 14, 14, 14, 14, 12};
-    private static final int[] CLUB_WIDTHS = {8, 10, 12, 10, 9, 9, 11, 50, 10, 13, 13, 7, 7, 13, 12, 11};
+            11, 12, 11, 12, 11, 12, 14, 14, 14, 14, 14, 14, 14, 14, 12, 14, 14, 14, 14, 14, 12, 13, 13};
+    private static final int[] CLUB_WIDTHS = {8, 10, 12, 10, 9, 9, 11, 50, 10, 13, 13, 7, 7, 13, 12, 11, 13, 13};
 
     private ExcelLog() {}
 
@@ -39,6 +41,8 @@ final class ExcelLog {
         double km;
         /** 시각을 적지 않았으면 -1. */
         int minutes = -1;
+        /** 상승고도와 하강고도(m). 모르면 NaN. */
+        double ascent, descent;
         int notice, score, number, noticeSum, scoreSum;
         double kmSum;
 
@@ -54,6 +58,8 @@ final class ExcelLog {
             km = Double.isNaN(number) ? 0 : number;
             LocalTime start = f.time(Field.START), end = f.time(Field.END);
             if (start != null && end != null) minutes = (int) DiaryWriter.elapsed(start, end).toMinutes();
+            ascent = f.number(Field.ASCENT);
+            descent = f.number(Field.DESCENT);
             notice = f.noticeScore();
             score = f.hikeScore(date);
         }
@@ -120,7 +126,7 @@ final class ExcelLog {
     private static ExcelDiary.Exported write(DiaryStore store, LocalDate from, LocalDate to, boolean allClub,
                                              String before, String label, Path file) throws IOException {
         ScoreBase base = ScoreBase.load(store.root());
-        List<Entry> entries = read(store, to, base);
+        List<Entry> entries = read(store, from, to, allClub, base);
         List<Entry> chosen = entries.stream().filter(e -> !e.date.isBefore(from)).toList();
         List<Entry> club = (allClub ? entries : chosen).stream().filter(Entry::hangsan).toList();
         ExcelFile.write(file, List.of(
@@ -137,22 +143,24 @@ final class ExcelLog {
         return result;
     }
 
-    private static List<Entry> read(DiaryStore store, LocalDate to, ScoreBase base) throws IOException {
+    private static List<Entry> read(DiaryStore store, LocalDate from, LocalDate to, boolean allClub, ScoreBase base) throws IOException {
+        List<LocalDate> dates = store.dates().stream().filter(date -> date.isBefore(to)).toList();
+        List<List<DiaryForm>> days;
+        try { // GPX를 읽는 데 오래 걸려 여러 날짜를 함께 읽는다.
+            days = dates.parallelStream().map(date -> {
+                try {
+                    return day(store, date, !date.isBefore(from), allClub);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }).toList();
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
         List<Entry> entries = new ArrayList<>();
-        for (LocalDate date : store.dates()) {
-            if (!date.isBefore(to)) break;
-            List<DiaryForm> day = new ArrayList<>();
-            // 표에 쓸 값이 다 적힌 일지는 GPX를 읽지 않아 빨리 끝난다.
-            for (DiaryStore.Track t : store.journals(date, ExcelLog::complete)) {
-                DiaryForm form = t.form();
-                if (t.summary() != null) form = form.fill(DiaryWriter.form(t.summary(), t.summary().zone()));
-                // 운동을 적지 않은 하루 일기는 세지 않는다.
-                if (List.of(Field.NAME, Field.TYPE, Field.DISTANCE).stream().allMatch(f -> t.form().get(f).isEmpty())
-                        && t.summary() == null) continue;
-                day.add(form);
-            }
-            day.sort(Comparator.comparing(f -> f.time(Field.START), Comparator.nullsLast(Comparator.naturalOrder())));
-            for (DiaryForm form : day) {
+        for (int i = 0; i < dates.size(); i++) {
+            LocalDate date = dates.get(i);
+            for (DiaryForm form : days.get(i)) {
                 Entry e = new Entry(date, form), last = entries.isEmpty() ? null : entries.get(entries.size() - 1);
                 e.number = entries.size() + 1;
                 // 점수를 정해 둔 날이 지나면 그 점수에서 이어 센다.
@@ -164,6 +172,28 @@ final class ExcelLog {
             }
         }
         return entries;
+    }
+
+    /** 그날의 운동을 시작한 차례로 읽는다.
+     *  @param shown 전체운동일지에 나오는 날인지 */
+    private static List<DiaryForm> day(DiaryStore store, LocalDate date, boolean shown, boolean allClub) throws IOException {
+        List<DiaryForm> day = new ArrayList<>();
+        // 표에 쓸 값이 다 적힌 일지는 GPX를 읽지 않아 빨리 끝난다. 표에 나오지 않는 일지의 고도는 몰라도 된다.
+        for (DiaryStore.Track t : store.journals(date, f -> complete(f) && (hasClimb(f)
+                || !shown && !(allClub && f.shown(Field.CLUB).contains("행산"))))) {
+            DiaryForm form = t.form();
+            if (t.summary() != null) form = form.fill(DiaryWriter.form(t.summary(), t.summary().zone()));
+            // 운동을 적지 않은 하루 일기는 세지 않는다.
+            if (List.of(Field.NAME, Field.TYPE, Field.DISTANCE).stream().allMatch(f -> t.form().get(f).isEmpty())
+                    && t.summary() == null) continue;
+            day.add(form);
+        }
+        day.sort(Comparator.comparing(f -> f.time(Field.START), Comparator.nullsLast(Comparator.naturalOrder())));
+        return day;
+    }
+
+    private static boolean hasClimb(DiaryForm form) {
+        return !form.get(Field.ASCENT).isEmpty() && !form.get(Field.DESCENT).isEmpty();
     }
 
     private static boolean complete(DiaryForm form) {
@@ -194,6 +224,9 @@ final class ExcelLog {
                 row.addAll(sums(month, MONTHLY));
                 Arrays.fill(month, 0);
             }
+            // 원본의 열 자리가 밀리지 않게 고도는 맨 뒤에 적는다.
+            while (row.size() < 20 + SUMS.size()) row.add(null);
+            row.addAll(climb(e));
             rows.add(row);
         }
         double[] total = past.clone();
@@ -205,6 +238,7 @@ final class ExcelLog {
         List<Cell> titles = new ArrayList<>(titles("연번", "산행일", "공지여부", "공지수", "소속", "공지내용", "산행명", "운동종류",
                 "운동거리(km)", "운동시간(분)", "시간", "분", "페이스(km/h)", "전체운동", "전체맨발", "전체산행", "행산전체", "행산공지", "전체누적", "특징"));
         for (int i = 0; i < SUMS.size(); i++) titles.add(text(SUMS.get(i), RED.contains(i) ? Style.TITLE_RED : Style.LABEL));
+        titles.addAll(titles(CLIMB));
         table.add(titles);
         table.addAll(rows);
         return table;
@@ -230,17 +264,25 @@ final class ExcelLog {
             row.addAll(time(e));
             row.add(decimal(sum, Style.BOX_DECIMAL));
             row.add(text(e.feature, Style.LABEL));
+            row.addAll(climb(e));
             rows.add(row);
         }
         List<Cell> titles = new ArrayList<>(titles("연번", "산행점수", "산행일", "공지여부", "공지수", "소속", "공지내용", "산행명", "운동종류",
                 "운동거리(km)", "운동시간(분)", "시간", "분", "페이스(km/h)", "전체누적", "특징"));
         if (!score) titles.remove(1);
-        List<Cell> top = new ArrayList<>(java.util.Collections.nCopies(titles.size() - 3, null));
+        int columns = titles.size();
+        titles.addAll(titles(CLIMB));
+        List<Cell> top = new ArrayList<>(java.util.Collections.nCopies(columns - 3, null));
         top.add(text("산행거리", Style.SUM_RED));
         top.add(decimal(shown, Style.SUM_RED_DECIMAL));
         List<List<Cell>> table = new ArrayList<>(List.of(top, titles));
         table.addAll(rows);
         return table;
+    }
+
+    private static List<Cell> climb(Entry e) {
+        return Arrays.stream(new double[] {e.ascent, e.descent})
+                .mapToObj(m -> Double.isNaN(m) ? text("", Style.BOX) : whole((int) Math.round(m), Style.BOX)).toList();
     }
 
     /** 거리, 시간(분), 시간, 분, 페이스. */
