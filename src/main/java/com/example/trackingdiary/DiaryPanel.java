@@ -436,7 +436,7 @@ final class DiaryPanel extends JPanel {
         onClick(label, () -> videoActions.play.accept(video));
         JPanel buttons = new JPanel(new GridLayout(1, 0, 6, 0));
         buttons.setOpaque(false);
-        JButton copy = new JButton("내보내기"), remove = new JButton("삭제");
+        JButton copy = new JButton("다운로드"), remove = new JButton("삭제");
         copy.setToolTipText("영상 파일을 다른 폴더에 저장합니다");
         copy.addActionListener(e -> videoActions.copy.accept(video));
         remove.setToolTipText("이 날짜에서 영상 삭제");

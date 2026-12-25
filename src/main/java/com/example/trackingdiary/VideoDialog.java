@@ -50,11 +50,13 @@ final class VideoDialog extends JDialog {
     private final JButton create = button("영상 만들기", this::create);
     private final JButton close = button("닫기", this::cancelOrClose);
     private final JButton open = button("영상 보기", this::openVideo);
+    private final JButton download = button("다운로드", this::download);
     private final JProgressBar bar = new JProgressBar(0, 1000);
     private final JLabel status = new JLabel(" ");
     private final AvatarView preview;
     private SwingWorker<Void, Double> worker;
     private Path made;
+    private Path toDownload;
 
     /** @param folder 프로필을 둔 저장 폴더
      *  @param target 제목으로 저장할 파일을 정한다. */
@@ -96,8 +98,11 @@ final class VideoDialog extends JDialog {
         status.setForeground(Theme.MUTED);
         status.setText("사진 한 장마다 1~3초씩 길어집니다. 영상에 출발·도착 위치가 나옵니다.");
         open.setVisible(false);
+        download.setVisible(false);
+        download.setToolTipText("영상 파일을 다른 폴더에 저장합니다");
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         buttons.add(open);
+        buttons.add(download);
         buttons.add(create);
         buttons.add(close);
         JPanel south = new JPanel(new BorderLayout(0, 8));
@@ -190,6 +195,8 @@ final class VideoDialog extends JDialog {
                     get();
                     made = file;
                     open.setVisible(true);
+                    download.setVisible(true);
+                    pack();
                     status.setText("일지의 특이사항 아래에 넣었습니다.");
                     status.setToolTipText(file.toString());
                 } catch (CancellationException e) {
@@ -207,6 +214,7 @@ final class VideoDialog extends JDialog {
     private void working(boolean on) {
         bar.setVisible(on);
         open.setVisible(false);
+        download.setVisible(false);
         for (JComponent part : List.of(choose, title, kind, length, shape, background, create)) part.setEnabled(!on);
         usePhotos.setEnabled(!on && !photos.isEmpty());
         close.setText(on ? "취소" : "닫기");
@@ -216,6 +224,16 @@ final class VideoDialog extends JDialog {
     private void cancelOrClose() {
         if (worker != null && !worker.isDone()) worker.cancel(false);
         else dispose();
+    }
+
+    /** 다운로드를 누르고 닫았으면 그 영상, 아니면 null. 저장할 곳은 부른 쪽에서 묻는다. */
+    Path toDownload() {
+        return toDownload;
+    }
+
+    private void download() {
+        toDownload = made;
+        dispose();
     }
 
     private void openVideo() {

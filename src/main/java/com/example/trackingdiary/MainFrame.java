@@ -1164,10 +1164,12 @@ final class MainFrame extends JFrame {
         if (name.isEmpty() && !record.summaries().isEmpty()) name = record.summaries().get(0).name();
         String date = DateTimeFormatter.ofPattern("yyyy. M. d. (E)", Locale.KOREAN).format(selected);
         LocalDate day = selected;
-        new VideoDialog(this, store.root(), title -> store.newVideo(day, title), map.tiles(), map.settings(), paths, record.photos(), name, date, me).setVisible(true);
+        VideoDialog dialog = new VideoDialog(this, store.root(), title -> store.newVideo(day, title), map.tiles(), map.settings(), paths, record.photos(), name, date, me);
+        dialog.setVisible(true);
         loadMonth(); // 새 영상을 일지에 보여 준다.
         me = Me.load(store.root()); // 영상 창에서도 프로필 사진을 바꿀 수 있다.
         showMe();
+        if (dialog.toDownload() != null) copyVideo(dialog.toDownload());
     }
 
     private void chooseVideos() {
@@ -1207,22 +1209,34 @@ final class MainFrame extends JFrame {
 
     private void copyVideo(Path video) {
         JFileChooser chooser = new FolderChooser(store.root(), "video");
-        chooser.setDialogTitle("영상 내보내기");
+        File downloads = new File(System.getProperty("user.home"), "Downloads");
+        if (!FolderChooser.remembers(store.root(), "video") && downloads.isDirectory()) chooser.setCurrentDirectory(downloads);
+        chooser.setDialogTitle("영상 다운로드");
         String name = video.getFileName().toString(), extension = name.substring(name.lastIndexOf('.'));
         chooser.setFileFilter(new FileNameExtensionFilter("영상 (*" + extension + ")", extension.substring(1)));
-        chooser.setSelectedFile(new File(selected + " " + name));
+        chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), selected + " " + name));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         String path = chooser.getSelectedFile().getPath();
         Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(extension.toLowerCase(Locale.ROOT)) ? path : path + extension);
         if (Files.exists(file) && !confirm(file.getFileName() + "\n이미 있는 파일입니다. 바꿀까요?")) return;
-        busy("영상을 내보내는 중…", () -> {
+        busy("영상을 저장하는 중…", () -> {
             if (Files.exists(file) && Files.isSameFile(video, file)) return file;
             return Files.copy(video, file, StandardCopyOption.REPLACE_EXISTING);
-        }, copied -> diary.setStatus("영상을 저장했습니다: " + copied));
+        }, copied -> {
+            diary.setStatus("영상을 저장했습니다: " + copied);
+            Object[] options = {"폴더 열기", "닫기"};
+            if (JOptionPane.showOptionDialog(this, "영상을 저장했습니다.\n" + copied, "영상 다운로드", JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.INFORMATION_MESSAGE, null, options, options[1]) != 0) return;
+            try {
+                Desktop.getDesktop().open(copied.toAbsolutePath().getParent().toFile());
+            } catch (IOException | IllegalArgumentException | UnsupportedOperationException e) {
+                diary.setStatus("폴더를 열지 못했습니다: " + copied.getParent());
+            }
+        });
     }
 
     private void removeVideo(Path video) {
-        if (!confirm("이 날짜에 보관된 영상을 삭제할까요?\n다른 폴더로 내보낸 영상은 그대로 남습니다.") || !save()) return;
+        if (!confirm("이 날짜에 보관된 영상을 삭제할까요?\n다운로드한 영상은 그대로 남습니다.") || !save()) return;
         try {
             store.removeVideo(video);
         } catch (IOException e) {

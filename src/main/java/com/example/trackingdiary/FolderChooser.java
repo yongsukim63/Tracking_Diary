@@ -21,12 +21,18 @@ class FolderChooser extends JFileChooser {
     FolderChooser(Path root, String kind) {
         memory = root.resolve(FILE);
         this.kind = kind;
-        String last = read().getProperty(kind);
+        String last = read(memory).getProperty(kind);
         // 지워졌거나 뽑은 USB의 폴더면 기본 폴더에서 연다.
         if (last != null && new File(last).isDirectory()) setCurrentDirectory(new File(last));
     }
 
-    private Properties read() {
+    /** 그 종류로 고른 폴더를 기억하고 있고 아직 있는지. */
+    static boolean remembers(Path root, String kind) {
+        String last = read(root.resolve(FILE)).getProperty(kind);
+        return last != null && new File(last).isDirectory();
+    }
+
+    private static Properties read(Path memory) {
         Properties folders = new Properties();
         try (Reader in = Files.newBufferedReader(memory)) {
             folders.load(in);
@@ -45,7 +51,7 @@ class FolderChooser extends JFileChooser {
     }
 
     private void remember(File folder) {
-        Properties folders = read();
+        Properties folders = read(memory);
         folders.setProperty(kind, folder.getPath());
         try {
             Files.createDirectories(memory.getParent());
