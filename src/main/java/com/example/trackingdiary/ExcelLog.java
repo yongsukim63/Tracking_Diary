@@ -21,14 +21,14 @@ final class ExcelLog {
     private static final List<String> SUMS = List.of("운동회수", "전체운동", "맨발횟수", "전체맨발", "산행횟수", "전체산행",
             "행산산행거리", "행산산행회수", "행산공지거리", "행산공지회수", "야등공지횟수", "원정공지횟수", "근교공지횟수",
             "천지산행횟수", "천지전체", "그린산행횟수", "근교공지횟수", "원정공지횟수", "야등공지횟수", "천지공지횟수", "천지공지");
-    private static final String[] CLIMB = {"상승고도(m)", "하강고도(m)"};
+    private static final String[] CLIMB = {"상승고도(m)", "하강고도(m)", "최고고도(m)", "최저고도(m)"};
     /** 달마다 적는 합계의 수. 뒤의 천지와 그린은 맨 위 누적에만 적는다. */
     private static final int MONTHLY = 13;
     private static final Set<Integer> KILOMETERS = Set.of(1, 3, 5, 6, 8, 14, 20);
     private static final Set<Integer> RED = Set.of(0, 7, 9, 10, 11, 12, 13, 17);
     private static final int[] ALL_WIDTHS = {9, 12, 9, 8, 9, 11, 44, 10, 13, 13, 7, 7, 13, 10, 10, 10, 10, 10, 12, 11,
-            11, 12, 11, 12, 11, 12, 14, 14, 14, 14, 14, 14, 14, 14, 12, 14, 14, 14, 14, 14, 12, 13, 13};
-    private static final int[] CLUB_WIDTHS = {8, 10, 12, 10, 9, 9, 11, 50, 10, 13, 13, 7, 7, 13, 12, 11, 13, 13};
+            11, 12, 11, 12, 11, 12, 14, 14, 14, 14, 14, 14, 14, 14, 12, 14, 14, 14, 14, 14, 12, 13, 13, 13, 13};
+    private static final int[] CLUB_WIDTHS = {8, 10, 12, 10, 9, 9, 11, 50, 10, 13, 13, 7, 7, 13, 12, 11, 13, 13, 13, 13};
 
     private ExcelLog() {}
 
@@ -41,8 +41,10 @@ final class ExcelLog {
         double km;
         /** 시각을 적지 않았으면 -1. */
         int minutes = -1;
-        /** 상승고도와 하강고도(m). 모르면 NaN. */
-        double ascent, descent;
+        /** 상승, 하강, 최고, 최저고도(m). 모르면 NaN. */
+        /** 합계에 넣는 거리. 전기자전거, 배, 차량은 0이다. */
+        final double counted;
+        double ascent, descent, highest, lowest;
         int notice, score, number, noticeSum, scoreSum;
         double kmSum;
 
@@ -56,10 +58,13 @@ final class ExcelLog {
             feature = f.get(Field.FEATURE);
             double number = f.number(Field.DISTANCE);
             km = Double.isNaN(number) ? 0 : number;
+            counted = DiaryForm.uncounted(type) ? 0 : km;
             LocalTime start = f.time(Field.START), end = f.time(Field.END);
             if (start != null && end != null) minutes = (int) DiaryWriter.elapsed(start, end).toMinutes();
             ascent = f.number(Field.ASCENT);
             descent = f.number(Field.DESCENT);
+            highest = f.number(Field.HIGHEST);
+            lowest = f.number(Field.LOWEST);
             notice = f.noticeScore();
             score = f.hikeScore(date);
         }
@@ -73,7 +78,7 @@ final class ExcelLog {
         }
 
         double hangsanKm() {
-            return hangsan() ? km : 0;
+            return hangsan() ? counted : 0;
         }
 
         double noticeKm() {
@@ -82,6 +87,7 @@ final class ExcelLog {
 
         double[] sums() {
             double[] s = new double[SUMS.size()];
+            if (DiaryForm.uncounted(type)) return s;
             s[0] = 1;
             s[1] = km;
             s[2] = BAREFOOT.contains(type) ? 1 : 0;
@@ -167,7 +173,7 @@ final class ExcelLog {
                 boolean first = last == null || !base.covers(last.date);
                 e.noticeSum = e.notice + (first && base.covers(date) ? base.notice() : last == null ? 0 : last.noticeSum);
                 e.scoreSum = e.score + (first && base.covers(date) ? base.hike() : last == null ? 0 : last.scoreSum);
-                e.kmSum = e.km + (last == null ? 0 : last.kmSum);
+                e.kmSum = e.counted + (last == null ? 0 : last.kmSum);
                 entries.add(e);
             }
         }
@@ -193,7 +199,7 @@ final class ExcelLog {
     }
 
     private static boolean hasClimb(DiaryForm form) {
-        return !form.get(Field.ASCENT).isEmpty() && !form.get(Field.DESCENT).isEmpty();
+        return List.of(Field.ASCENT, Field.DESCENT, Field.HIGHEST, Field.LOWEST).stream().noneMatch(f -> form.get(f).isEmpty());
     }
 
     private static boolean complete(DiaryForm form) {
@@ -216,7 +222,7 @@ final class ExcelLog {
                     whole(e.noticeSum, Style.LABEL), text(e.club, Style.LABEL), text(e.kind, Style.LABEL),
                     text(e.name, Style.FILL), text(e.type, Style.FILL)));
             row.addAll(time(e));
-            for (double km : new double[] {e.km, e.type.equals("자전거") ? 0 : e.km, e.type.equals("등산") ? e.km : 0,
+            for (double km : new double[] {e.counted, e.type.equals("자전거") ? 0 : e.counted, e.type.equals("등산") ? e.km : 0,
                     e.hangsanKm(), e.noticeKm(), e.kmSum}) row.add(decimal(km, Style.BOX_DECIMAL));
             row.add(text(e.feature, Style.LABEL));
             // 달의 마지막 줄에 그달의 합계를 적는다.
@@ -254,9 +260,9 @@ final class ExcelLog {
         for (Entry e : entries) {
             if (!e.hangsan() || !score && !e.announced) continue;
             number++;
-            sum += e.km;
+            sum += e.counted;
             if (!wanted.contains(e)) continue;
-            shown += e.km;
+            shown += e.counted;
             List<Cell> row = new ArrayList<>(List.of(whole(number, Style.BOX)));
             if (score) row.add(whole(e.scoreSum, Style.BOX));
             row.addAll(List.of(day(e.date), whole(e.notice, Style.LABEL), whole(e.noticeSum, Style.LABEL), text(e.club, Style.LABEL),
@@ -281,7 +287,7 @@ final class ExcelLog {
     }
 
     private static List<Cell> climb(Entry e) {
-        return Arrays.stream(new double[] {e.ascent, e.descent})
+        return Arrays.stream(new double[] {e.ascent, e.descent, e.highest, e.lowest})
                 .mapToObj(m -> Double.isNaN(m) ? text("", Style.BOX) : whole((int) Math.round(m), Style.BOX)).toList();
     }
 

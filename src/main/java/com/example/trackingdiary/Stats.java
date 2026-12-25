@@ -86,6 +86,7 @@ final class Stats {
                 : measured != null ? measured.elapsed() : Duration.ZERO;
         String type = form.get(Field.TYPE);
         if (type.isEmpty() && measured != null && measured.activity() != Activity.UNKNOWN) type = measured.activity().label;
+        if (DiaryForm.uncounted(type)) return;
         if (km > 0 || !time.isZero() || !type.isEmpty()) {
             String club = club(form.shown(Field.CLUB));
             to.add(new Entry(date, type, club.isEmpty() ? NO_CLUB : club, km, time));

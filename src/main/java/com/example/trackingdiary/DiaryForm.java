@@ -36,7 +36,12 @@ record DiaryForm(Map<Field, String> values) {
     /** 새 일지에 미리 채워 두는 값. */
     static final DiaryForm DEFAULTS = new DiaryForm(Map.of(Field.WEATHER, "맑음", Field.HEART, "0", Field.FEATURE, "일반"));
     static final List<String> WEATHERS = List.of("맑음", "구름 조금", "흐림", "안개", "비", "소나기", "눈", "강풍");
-    static final List<String> TYPES = List.of("등산", "걷기", "조깅", "지속", "인터벌", "달리기", "대체훈련", "자전거", "기타");
+    static final List<String> TYPES = List.of("등산", "걷기", "조깅", "지속", "인터벌", "달리기", "대체훈련", "자전거", "전기자전거", "배", "차량", "기타");
+
+    /** 제 힘으로 움직이지 않아 통계와 운동 합계에 넣지 않는 훈련종류인지. "차량 이동"은 GPX의 속도로 알아본 이름이다. */
+    static boolean uncounted(String type) {
+        return List.of("전기자전거", "배", "차량", "차량이동").contains(type.replaceAll("\\s", ""));
+    }
     static final List<String> FEATURES = List.of("일반", "정기산행", "교육산행");
     static final List<String> CLUBS = List.of("개인", "천지", "행산", "(행산)", "그린");
     static final List<String> NOTICES = List.of("공지", "비공지");

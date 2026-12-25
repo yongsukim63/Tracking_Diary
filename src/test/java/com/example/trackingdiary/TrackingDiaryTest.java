@@ -497,6 +497,7 @@ class TrackingDiaryTest {
         store.addJournal(LocalDate.parse(date), "", DiaryForm.EMPTY.with(DiaryForm.Field.NAME, name).with(DiaryForm.Field.TYPE, type)
                 .with(DiaryForm.Field.DISTANCE, km).with(DiaryForm.Field.START, "23:00").with(DiaryForm.Field.END, "01:00:30")
                 .with(DiaryForm.Field.ASCENT, type.equals("등산") ? "512" : "").with(DiaryForm.Field.DESCENT, type.equals("등산") ? "498" : "")
+                .with(DiaryForm.Field.HIGHEST, type.equals("등산") ? "700" : "").with(DiaryForm.Field.LOWEST, type.equals("등산") ? "-3" : "")
                 .with(DiaryForm.Field.FEATURE, feature));
     }
 
@@ -526,12 +527,12 @@ class TrackingDiaryTest {
                 "8", "8", "8", "8", "8", "18", "일반", ""), cells(all, 4, 0, 21));
         assertEquals(List.of("20", "0", "0", "0", "0", "38", "일반", "2", "28", "1", "8", "1", "8", "8", "1", "8", "1", "1", "0", "0"),
                 cells(all, 5, 13, 33), "달의 마지막 줄에 그달의 합계를 적는다");
-        assertEquals(List.of("상승고도(m)", "하강고도(m)"), cells(all, 3, 41, 43));
-        assertEquals(List.of("512", "498"), cells(all, 4, 41, 43));
-        assertEquals(List.of("", ""), cells(all, 5, 41, 43));
-        assertEquals(List.of("특징", "상승고도(m)", "하강고도(m)"), cells(club, 1, 15, 18));
-        assertEquals(List.of("512", "498"), cells(club, 2, 16, 18));
-        assertEquals(List.of("512", "498"), cells(notice, 2, 15, 17));
+        assertEquals(List.of("상승고도(m)", "하강고도(m)", "최고고도(m)", "최저고도(m)"), cells(all, 3, 41, 45));
+        assertEquals(List.of("512", "498", "700", "-3"), cells(all, 4, 41, 45));
+        assertEquals(List.of("", "", "", ""), cells(all, 5, 41, 45));
+        assertEquals(List.of("특징", "상승고도(m)", "하강고도(m)", "최고고도(m)", "최저고도(m)"), cells(club, 1, 15, 20));
+        assertEquals(List.of("512", "498", "700", "-3"), cells(club, 2, 16, 20));
+        assertEquals(List.of("512", "498", "700", "-3"), cells(notice, 2, 15, 19));
         assertEquals(8, all.rows().size(), "운동을 적지 않은 하루 일기는 넣지 않는다");
 
         assertEquals(6, club.rows().size(), "행산 시트에는 그 전의 산행도 넣는다");
@@ -549,6 +550,26 @@ class TrackingDiaryTest {
         assertEquals(List.of("3", "3", "45323"), cells(sheets.get(1), 2, 0, 3));
         assertEquals(0, ExcelLog.month(store, java.time.YearMonth.of(2020, 1), file).count());
         ExcelFile.read(file);
+    }
+
+    @Test
+    void leavesMotorizedTripsOutOfTotals() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        hike(store, "2024-01-05", "행산 도구야", "등산", "8", "일반");
+        hike(store, "2024-01-06", "한강", "전기자전거", "30", "일반");
+        hike(store, "2024-01-07", "행산 울릉도 가는 길", "배", "160", "일반");
+        hike(store, "2024-01-08", "속초 가는 길", "차량", "200", "일반");
+        hike(store, "2024-01-09", "출근", "자전거", "20", "일반");
+        assertTrue(DiaryForm.TYPES.containsAll(List.of("전기자전거", "배", "차량")));
+        assertTrue(DiaryForm.uncounted(Activity.VEHICLE.label));
+        assertEquals(List.of("등산", "자전거"), Stats.read(store).stream().map(Stats.Entry::type).toList());
+        Path file = temp.resolve("log.xlsx");
+        assertEquals(5, ExcelLog.since(store, 2024, file).count(), "줄은 그대로 남는다");
+        List<ExcelFile.Sheet> sheets = ExcelFile.read(file).sheets();
+        assertEquals(List.of("2024년~", "", "2", "28"), cells(sheets.get(0), 2, 18, 22));
+        assertEquals(List.of("한강", "전기자전거", "30"), cells(sheets.get(0), 5, 6, 9));
+        assertEquals(List.of("0", "0", "0", "0", "0", "8"), cells(sheets.get(0), 5, 13, 19));
+        assertEquals("8", sheets.get(1).rows().get(0).get(14).value().replace(".0", ""));
     }
 
     @Test
