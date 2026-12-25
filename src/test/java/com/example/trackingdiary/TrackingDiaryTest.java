@@ -511,7 +511,7 @@ class TrackingDiaryTest {
         hike(store, "2024-01-05", "행산 공지 야등 도구야", "등산", "8", "일반");
         hike(store, "2024-01-06", "출근", "자전거", "20", "일반");
         hike(store, "2024-02-01", "(행산) 공지 해외 후지산", "등산", "6", "일반");
-        hike(store, "2024-02-02", "행산 북한산", "등산", "4", "일반");
+        hike(store, "2024-02-02", "행산 야등 북한산", "등산", "4", "교육산행");
         store.addJournal(LocalDate.of(2024, 2, 3), "운동을 쉰 날", DiaryForm.EMPTY);
         Path file = temp.resolve("log.xlsx");
         assertEquals(4, ExcelLog.since(store, 2024, file).count());
@@ -531,7 +531,8 @@ class TrackingDiaryTest {
         assertEquals(List.of("1", "2", "45290"), cells(club, 2, 0, 3));
         assertEquals(List.of("3", "3", "45323", "0", "2", "(행산)", "해외원정"), cells(club, 4, 0, 7));
         assertEquals("28", club.rows().get(0).get(14).value().replace(".0", ""));
-        assertEquals(5, notice.rows().size());
+        assertEquals(5, notice.rows().size(), "공지가 아니면 공지종류가 있어도 넣지 않는다");
+        assertEquals(List.of("14", "1", "1"), cells(all, 2, 28, 31), "행산공지 거리, 회수, 야등도 공지만 센다. 회수에는 (행산)을 넣지 않는다");
         assertEquals(List.of("3", "45323", "0", "2", "(행산)", "해외원정"), cells(notice, 4, 0, 6));
 
         assertEquals(2, ExcelLog.month(store, java.time.YearMonth.of(2024, 2), file).count());
@@ -611,11 +612,15 @@ class TrackingDiaryTest {
                 {"행산 공지 야등 도구야", "일반", 1, 1}, {"행산 도구야", "일반", 0, 1}, {"행산 공지 해외원정 후지산", "일반", 2, 2},
                 {"행산 공지 근교 청계산", "정기산행", 1, 2}, {"행산 초급종주교육", "교육산행", 1, 1},
                 {"행산 공지 근교 우면산", "교육산행", 2, 1}, {"행산 공지 해외원정 후지산", "교육산행", 2, 2}, {"(행산) 공지 근교 우면산", "교육산행", 0, 0},
-                {"(행산) 공지 근교 관악산", "일반", 0, 0}, {"천지 공지 야등 우면산", "정기산행", 0, 0}, {"", "일반", 0, 0}}) {
+                {"(행산) 공지 근교 관악산", "일반", 0, 0}, {"(행산) 관악산", "교육산행", 0, 0}, {"(행산) 공지 원정 설악산", "정기산행", 0, 0},
+                {"(행산) 공지 해외원정 후지산", "해외원정", 0, 0}, {"천지 공지 야등 우면산", "정기산행", 0, 0}, {"", "일반", 0, 0}}) {
             DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, (String) row[0]).with(DiaryForm.Field.FEATURE, (String) row[1]);
             assertEquals(row[2], form.noticeScore(), "공지점수 " + row[0]);
-            assertEquals(row[3], form.hikeScore(), "산행점수 " + row[0]);
+            assertEquals(row[3], form.hikeScore(LocalDate.of(2024, 1, 1)), "산행점수 " + row[0]);
         }
+        DiaryForm abroad = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 해외원정 미국 JMT");
+        assertEquals(1, abroad.hikeScore(LocalDate.of(2023, 12, 31)), "2024년 전의 해외원정은 1점");
+        assertEquals(2, abroad.with(DiaryForm.Field.FEATURE, "정기산행").hikeScore(LocalDate.of(2023, 12, 31)));
     }
 
     @Test

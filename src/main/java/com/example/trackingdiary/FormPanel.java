@@ -10,6 +10,7 @@ import java.awt.Insets;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -74,7 +75,7 @@ final class FormPanel extends JPanel {
         choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 8, 0);
         choice(Field.FEATURE, DiaryForm.FEATURES, 8, 2);
         score("공지점수", noticeScore, 0, "이 일지까지 쌓인 행산 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
-        score("산행점수", hikeScore, 2, "이 일지까지 쌓인 행산 산행점수입니다. 행산 산행 1점, 해외원정 2점, 정기산행은 1점 추가");
+        score("산행점수", hikeScore, 2, "이 일지까지 쌓인 행산 산행점수입니다. 행산 산행 1점, 해외원정 2점(2024년부터), 정기산행은 1점 추가");
         remark(10);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 적으면 따라 채워지고, 여기서 고르면 운동명에도 들어갑니다");
@@ -96,10 +97,10 @@ final class FormPanel extends JPanel {
 
     /** 이 일지까지 쌓인 점수와 이 일지의 점수를 보여 준다. 아직 세지 못했으면 비운다.
      *  @param before 앞의 일지까지 쌓인 공지점수와 산행점수. 모르면 null */
-    void showScores(int[] before) {
+    void showScores(LocalDate date, int[] before) {
         DiaryForm form = form();
         noticeScore.setText(before == null ? "" : score(before[0], form.noticeScore()));
-        hikeScore.setText(before == null ? "" : score(before[1], form.hikeScore()));
+        hikeScore.setText(before == null ? "" : score(before[1], form.hikeScore(date)));
     }
 
     private static String score(int before, int own) {

@@ -399,7 +399,7 @@ final class MainFrame extends JFrame {
     /** 앞의 일지까지 쌓인 점수를 세어 보여 준다. 같은 날에는 먼저 시작한 일지를 앞에 둔다. */
     private void showScores() {
         if (scores == null) {
-            diary.showScores(null);
+            diary.showScores(selected, null);
             return;
         }
         boolean based = scoreBase.covers(selected);
@@ -417,9 +417,9 @@ final class MainFrame extends JFrame {
             }
             LocalTime other = journal.form().time(DiaryForm.Field.START);
             int order = Comparator.nullsLast(Comparator.<LocalTime>naturalOrder()).compare(other, start);
-            if (order < 0 || order == 0 && !passed) addScore(before, journal.form().noticeScore(), journal.form().hikeScore());
+            if (order < 0 || order == 0 && !passed) addScore(before, journal.form().noticeScore(), journal.form().hikeScore(selected));
         }
-        diary.showScores(before);
+        diary.showScores(selected, before);
     }
 
     private static void addScore(int[] to, int notice, int hike) {
@@ -427,9 +427,9 @@ final class MainFrame extends JFrame {
         to[1] += hike;
     }
 
-    private static int[] score(List<DiaryForm> forms) {
+    private static int[] score(LocalDate date, List<DiaryForm> forms) {
         int[] sum = {0, 0};
-        for (DiaryForm form : forms) addScore(sum, form.noticeScore(), form.hikeScore());
+        for (DiaryForm form : forms) addScore(sum, form.noticeScore(), form.hikeScore(date));
         return sum;
     }
 
@@ -444,7 +444,7 @@ final class MainFrame extends JFrame {
             protected TreeMap<LocalDate, int[]> doInBackground() throws IOException {
                 base = ScoreBase.load(store.root());
                 TreeMap<LocalDate, int[]> result = new TreeMap<>();
-                for (LocalDate date : store.dates()) result.put(date, score(store.forms(date)));
+                for (LocalDate date : store.dates()) result.put(date, score(date, store.forms(date)));
                 return result;
             }
 

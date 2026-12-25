@@ -1,6 +1,7 @@
 package com.example.trackingdiary;
 
 import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -186,22 +187,24 @@ record DiaryForm(Map<Field, String> values) {
         return result.equals(String.join(" ", words(name))) ? name : result;
     }
 
-    /** 이 일지의 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정과 교육산행은 2점, 공지가 아닌 교육산행은 1점. */
+    /** 이 일지의 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정과 교육산행은 2점, 공지가 아닌 교육산행은 1점.
+     *  (행산)은 앞선 공지 산행의 연장이라 0점이다. */
     int noticeScore() {
+        if (shown(Field.CLUB).equals("(행산)")) return 0;
         boolean lesson = get(Field.FEATURE).equals("교육산행");
         if (!shown(Field.NOTICE).equals("공지")) return lesson ? 1 : 0;
         return !shown(Field.CLUB).equals("행산") ? 0 : lesson || shown(Field.NOTICE_KIND).equals("해외원정") ? 2 : 1;
     }
 
-    /** 이 일지의 행산 산행점수. 행산 산행은 1점, 해외원정은 2점이고 정기산행은 1점을 더한다. */
-    int hikeScore() {
-        boolean abroad = shown(Field.NOTICE_KIND).equals("해외원정") || get(Field.FEATURE).equals("해외원정");
-        return (!shown(Field.CLUB).equals("행산") ? 0 : abroad ? 2 : 1) + (hangsan() && get(Field.FEATURE).equals("정기산행") ? 1 : 0);
+    /** 이 일지의 행산 산행점수. 행산 산행은 1점, 2024년부터의 해외원정은 2점이고 정기산행은 1점을 더한다. (행산)은 0점이다. */
+    int hikeScore(LocalDate date) {
+        boolean abroad = abroadCounts(date) && (shown(Field.NOTICE_KIND).equals("해외원정") || get(Field.FEATURE).equals("해외원정"));
+        return !shown(Field.CLUB).equals("행산") ? 0 : (abroad ? 2 : 1) + (get(Field.FEATURE).equals("정기산행") ? 1 : 0);
     }
 
-    /** (행산)까지 넣은 행산의 산행인지. */
-    boolean hangsan() {
-        return List.of("행산", "(행산)").contains(shown(Field.CLUB));
+    /** 해외원정의 산행점수를 2점으로 세는 날인지. 그 전에는 다른 산행처럼 1점이다. */
+    static boolean abroadCounts(LocalDate date) {
+        return date.getYear() >= 2024;
     }
 
     /** 정해지는 값과 같은 칸은 비워, 운동명을 고치면 따라 바뀌게 한다. */

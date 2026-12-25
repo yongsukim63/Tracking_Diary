@@ -34,6 +34,8 @@ final class ExcelLog {
     private static final class Entry {
         LocalDate date;
         String name, type, club, kind, feature;
+        /** 공지 칸이 공지인지. 공지종류는 공지가 아닌 산행에도 있다. */
+        boolean announced;
         double km;
         /** 시각을 적지 않았으면 -1. */
         int minutes = -1;
@@ -46,13 +48,14 @@ final class ExcelLog {
             type = f.get(Field.TYPE);
             club = f.shown(Field.CLUB);
             kind = f.shown(Field.NOTICE_KIND);
+            announced = f.shown(Field.NOTICE).equals("공지");
             feature = f.get(Field.FEATURE);
             double number = f.number(Field.DISTANCE);
             km = Double.isNaN(number) ? 0 : number;
             LocalTime start = f.time(Field.START), end = f.time(Field.END);
             if (start != null && end != null) minutes = (int) DiaryWriter.elapsed(start, end).toMinutes();
             notice = f.noticeScore();
-            score = f.hikeScore();
+            score = f.hikeScore(date);
         }
 
         boolean is(String value) {
@@ -63,16 +66,12 @@ final class ExcelLog {
             return is("행산") || is("(행산)");
         }
 
-        boolean announced() {
-            return !kind.equals("비공지");
-        }
-
         double hangsanKm() {
             return hangsan() ? km : 0;
         }
 
         double noticeKm() {
-            return notice > 0 || announced() ? hangsanKm() : 0;
+            return announced ? hangsanKm() : 0;
         }
 
         double[] sums() {
@@ -86,10 +85,10 @@ final class ExcelLog {
             s[6] = hangsanKm();
             s[8] = noticeKm();
             if (is("행산")) {
-                s[7] = 1 + (kind.equals("해외원정") ? 1 : 0) + (feature.equals("정기산행") ? 1 : 0);
-                s[10] = kind.equals("야등") ? 1 : 0;
-                s[11] = kind.equals("원정") ? 1 : kind.equals("해외원정") ? 2 : 0;
-                s[12] = kind.equals("근교") ? 1 : 0;
+                s[7] = 1 + (kind.equals("해외원정") && DiaryForm.abroadCounts(date) ? 1 : 0) + (feature.equals("정기산행") ? 1 : 0);
+                s[10] = announced && kind.equals("야등") ? 1 : 0;
+                s[11] = !announced ? 0 : kind.equals("원정") ? 1 : kind.equals("해외원정") ? 2 : 0;
+                s[12] = announced && kind.equals("근교") ? 1 : 0;
                 s[9] = s[10] + s[11] + s[12];
             } else if (is("천지")) {
                 s[13] = 1;
@@ -98,7 +97,7 @@ final class ExcelLog {
                 s[17] = kind.equals("원정") || kind.equals("해외원정") ? 1 : 0;
                 s[18] = kind.equals("야등") ? 1 : 0;
                 s[19] = s[16] + s[17] + s[18];
-                s[20] = announced() ? km : 0;
+                s[20] = kind.equals("비공지") ? 0 : km;
             } else if (is("그린")) {
                 s[15] = 1;
             }
@@ -128,7 +127,7 @@ final class ExcelLog {
                 new ExcelFile.Table("전체운동일지", ALL_WIDTHS, 4, 0, all(entries, from, before, label)),
                 new ExcelFile.Table("행산산행일지", CLUB_WIDTHS, 2, 1, club(club, entries, true)),
                 new ExcelFile.Table("행산공지산행", without(CLUB_WIDTHS, 1), 2, 1,
-                        club(club.stream().filter(Entry::announced).toList(), entries, false))));
+                        club(club.stream().filter(e -> e.announced).toList(), entries, false))));
         return new ExcelDiary.Exported(chosen.size(), 0);
     }
 
@@ -219,7 +218,7 @@ final class ExcelLog {
         double sum = 0, shown = 0;
         Set<Entry> wanted = new java.util.HashSet<>(chosen);
         for (Entry e : entries) {
-            if (!e.hangsan() || !score && !e.announced()) continue;
+            if (!e.hangsan() || !score && !e.announced) continue;
             number++;
             sum += e.km;
             if (!wanted.contains(e)) continue;

@@ -277,8 +277,8 @@ final class DiaryPanel extends JPanel {
         form.show(value, shoes, isEditable());
     }
 
-    void showScores(int[] before) {
-        form.showScores(before);
+    void showScores(LocalDate date, int[] before) {
+        form.showScores(date, before);
     }
 
     void setShoes(List<String> names) {
