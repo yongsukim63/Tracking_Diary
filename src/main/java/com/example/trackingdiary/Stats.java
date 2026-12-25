@@ -60,7 +60,7 @@ final class Stats {
         for (LocalDate date : store.dates()) {
             DiaryStore.Track route = store.route(date);
             boolean routeUsed = false;
-            for (DiaryStore.Track t : store.journals(date)) {
+            for (DiaryStore.Track t : store.journals(date, Stats::complete)) {
                 TrackSummary measured = t.file() == null && route != null ? route.summary() : t.summary();
                 routeUsed |= t.file() == null;
                 add(result, date, t.form(), t.text(), measured);
@@ -68,6 +68,12 @@ final class Stats {
             if (route != null && !routeUsed) add(result, date, DiaryForm.EMPTY, "", route.summary());
         }
         return result;
+    }
+
+    /** 통계에 쓰는 값이 모두 적혀 있어 GPX로 잴 필요가 없는지. */
+    private static boolean complete(DiaryForm form) {
+        return !Double.isNaN(form.number(Field.DISTANCE)) && form.time(Field.START) != null && form.time(Field.END) != null
+                && !form.get(Field.TYPE).isEmpty();
     }
 
     /** 직접 적은 값을 먼저 쓰고, 없으면 GPX로 잰 값을 쓴다. 운동을 적지 않은 일기는 세지 않는다. */

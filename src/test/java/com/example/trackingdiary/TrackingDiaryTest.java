@@ -1047,6 +1047,19 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void doubleClickOnMonthOpensItsMap() throws Exception {
+        int[] opened = {0};
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            MonthButton button = new MonthButton(java.util.List::of, m -> {}, () -> opened[0]++);
+            for (int clicks = 1; clicks <= 3; clicks++) {
+                button.dispatchEvent(new java.awt.event.MouseEvent(button, java.awt.event.MouseEvent.MOUSE_CLICKED,
+                        0, 0, 5, 5, clicks, false, java.awt.event.MouseEvent.BUTTON1));
+                assertEquals(clicks == 1 ? 0 : 1, opened[0]);
+            }
+        });
+    }
+
+    @Test
     void yearsReachFromFirstToLastJournal() {
         assertEquals(List.of(2023, 2024, 2025, 2026), MonthButton.years(List.of(LocalDate.of(2025, 1, 1), LocalDate.of(2023, 5, 1)), 2024, 2026));
         assertEquals(List.of(2026, 2027), MonthButton.years(List.of(), 2027, 2026));

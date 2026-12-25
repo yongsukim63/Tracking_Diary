@@ -6,6 +6,8 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.Insets;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -24,28 +26,40 @@ import javax.swing.JScrollPane;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 
-/** 달력의 연월. 누르면 연도와 달을 고르는 판이 열린다. */
+/** 달력의 연월. 누르면 연도와 달을 고르는 판이 열리고, 두 번 누르면 그 달의 경로를 지도에서 본다. */
 final class MonthButton extends JButton {
     private static final int COLUMNS = 6;
     private final Supplier<Collection<LocalDate>> dates;
     private final Consumer<YearMonth> onChoose;
     private YearMonth month = YearMonth.now();
+    private final Runnable onMap;
+    private JPopupMenu popup;
     private long closed;
 
     /** @param dates 일지가 있는 날짜
-     *  @param onChoose 연도나 달을 고를 때마다 부른다. */
-    MonthButton(Supplier<Collection<LocalDate>> dates, Consumer<YearMonth> onChoose) {
+     *  @param onChoose 연도나 달을 고를 때마다 부른다.
+     *  @param onMap 보고 있는 달의 경로를 모두 지도에서 본다. */
+    MonthButton(Supplier<Collection<LocalDate>> dates, Consumer<YearMonth> onChoose, Runnable onMap) {
         this.dates = dates;
         this.onChoose = onChoose;
+        this.onMap = onMap;
         setFont(Theme.font(Font.BOLD, 24));
         setForeground(Theme.TEXT);
         setContentAreaFilled(false);
         setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        setToolTipText("연도와 달을 골라 바로 갑니다");
+        setToolTipText("누르면 연도와 달을 고르고, 두 번 누르면 이 달의 궤적을 모두 지도에서 봅니다");
         addActionListener(e -> {
             // 열린 판은 이 버튼을 누르는 순간 닫히므로, 그때는 다시 열지 않는다.
             if (System.currentTimeMillis() - closed > 200) open();
+        });
+        addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getButton() != MouseEvent.BUTTON1 || e.getClickCount() != 2) return;
+                if (popup != null) popup.setVisible(false); // 첫 번째 클릭에 열린 판
+                onMap.run();
+            }
         });
         show(month);
     }
@@ -72,6 +86,7 @@ final class MonthButton extends JButton {
         Set<YearMonth> months = new TreeSet<>();
         for (LocalDate date : written) months.add(YearMonth.from(date));
         JPopupMenu popup = new JPopupMenu();
+        this.popup = popup;
         List<JButton> yearButtons = new ArrayList<>(), monthButtons = new ArrayList<>();
         Runnable refresh = () -> {
             for (JButton b : yearButtons) {
@@ -112,7 +127,15 @@ final class MonthButton extends JButton {
         bottom.add(monthGrid, BorderLayout.CENTER);
         JLabel hint = new JLabel("굵은 글씨는 일지가 있는 해와 달입니다");
         hint.setFont(Theme.font(Font.PLAIN, 12));
-        bottom.add(hint, BorderLayout.SOUTH);
+        JButton all = cell("이 달의 궤적 모두 지도에서 보기");
+        all.addActionListener(e -> {
+            popup.setVisible(false);
+            onMap.run();
+        });
+        JPanel foot = new JPanel(new BorderLayout(0, 8));
+        foot.add(hint, BorderLayout.NORTH);
+        foot.add(all, BorderLayout.SOUTH);
+        bottom.add(foot, BorderLayout.SOUTH);
         JPanel content = new JPanel(new BorderLayout(0, 14));
         content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         content.add(scroll, BorderLayout.CENTER);

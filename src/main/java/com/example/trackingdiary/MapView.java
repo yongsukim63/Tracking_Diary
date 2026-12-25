@@ -60,7 +60,7 @@ final class MapView extends JComponent {
     private record LabelKey(MapSource source, TileKey tile) {}
 
     private static final int TILE = 512;
-    private static final int MIN_ZOOM = 5;
+    private static final int MIN_ZOOM = 3;
     private static final int MAX_ZOOM = 18;
     private static final int RETRY_MS = 5000;
     private static final Color[] TRACK_COLORS = {new Color(0xD62839), new Color(0x2456C6), new Color(0x8A2BB0)};
@@ -653,6 +653,11 @@ final class MapView extends JComponent {
     private void paintMarkers(Graphics2D g, long left, long top, List<Rectangle> occupied) {
         List<Marker> markers = new ArrayList<>(); // 앞에 있을수록 먼저 이름을 적는다.
         for (TrackPath track : tracks) {
+            if (track.name() != null) { // 여러 날의 경로가 섞여 있으면 도착점까지 찍지 않는다.
+                double[] at = track.segments().get(0).get(0);
+                markers.add(new Marker(screen(at[0], at[1], left, top), track.name(), START, 6));
+                continue;
+            }
             List<double[]> lastSegment = track.segments().get(track.segments().size() - 1);
             double[] first = track.segments().get(0).get(0), last = lastSegment.get(lastSegment.size() - 1);
             Point2D start = screen(first[0], first[1], left, top), end = screen(last[0], last[1], left, top);

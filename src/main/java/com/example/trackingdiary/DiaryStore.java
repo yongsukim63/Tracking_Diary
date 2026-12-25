@@ -59,7 +59,7 @@ public final class DiaryStore {
     private static final String DIARY_FORM = "diary" + FORM;
     private static final String PLACES_FILE = "places.txt";
     /** 가져온 GPX와 섞이지 않도록 확장자를 다르게 쓴다. */
-    private static final String ROUTE_FILE = "places.route";
+    static final String ROUTE_FILE = "places.route";
 
     private final Path root;
     private final Map<Path, TrackSummary> cache = new ConcurrentHashMap<>();
@@ -127,7 +127,21 @@ public final class DiaryStore {
 
     /** 그날의 모든 일지. 하루 일기는 file이 null이다. */
     List<Track> journals(LocalDate date) throws IOException {
-        List<Track> result = new ArrayList<>(tracks(date));
+        return withDiary(date, tracks(date));
+    }
+
+    /** 그날의 모든 일지. 입력칸이 enough를 채운 일지는 GPX를 읽지 않아 summary가 null일 수 있다. */
+    List<Track> journals(LocalDate date, Predicate<DiaryForm> enough) throws IOException {
+        List<Track> result = new ArrayList<>();
+        for (Path file : gpxFiles(dir(date))) {
+            DiaryForm form = readForm(date, file);
+            result.add(new Track(file, enough.test(form) ? cache.get(file) : summary(file), readText(date, file), form));
+        }
+        return withDiary(date, result);
+    }
+
+    private List<Track> withDiary(LocalDate date, List<Track> tracks) throws IOException {
+        List<Track> result = new ArrayList<>(tracks);
         Track diary = new Track(null, null, readText(date), readForm(date, null));
         if (!diary.text().isBlank() || !diary.form().isEmpty()) result.add(diary);
         result.addAll(noteTracks(date));
@@ -300,19 +314,24 @@ public final class DiaryStore {
     public List<Track> tracks(LocalDate date) throws IOException {
         List<Track> result = new ArrayList<>();
         for (Path file : gpxFiles(dir(date))) {
-            TrackSummary summary = cache.get(file);
-            if (summary == null) {
-                try {
-                    summary = GpxAnalyzer.analyze(file);
-                    cache.put(file, summary);
-                } catch (IOException e) {
-                    // 파일 하나가 손상돼도 나머지는 보여 준다.
-                }
-            }
-            result.add(new Track(file, summary, readText(date, file), readForm(date, file)));
+            result.add(new Track(file, summary(file), readText(date, file), readForm(date, file)));
         }
         result.sort(BY_START);
         return result;
+    }
+
+    /** GPX를 분석한 결과. 파일 하나가 손상돼도 나머지는 보여 줄 수 있게, 읽지 못하면 null을 준다. */
+    private TrackSummary summary(Path file) {
+        TrackSummary summary = cache.get(file);
+        if (summary == null) {
+            try {
+                summary = GpxAnalyzer.analyze(file);
+                cache.put(file, summary);
+            } catch (IOException e) {
+                return null;
+            }
+        }
+        return summary;
     }
 
     /** GPX 사본을 해당 날짜에 보관한다. 보관한 파일을 돌려주며, 같은 내용이 이미 있으면 null. */

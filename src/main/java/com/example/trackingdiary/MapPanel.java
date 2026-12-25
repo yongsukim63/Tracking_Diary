@@ -147,7 +147,7 @@ final class MapPanel extends JPanel {
         routing = false;
         updateHeader();
         List<TrackPath> all = allTracks();
-        profile.setVisible(!all.isEmpty());
+        profile.setVisible(all.stream().anyMatch(t -> t.name() == null)); // 여러 날의 경로는 한 그래프로 잇지 않는다.
         validate(); // 그래프가 차지할 자리를 정한 다음 지도 배율을 맞춘다.
         map.setPhotos(photos);
         map.setPlaces(places, editor == null ? null : new MapView.PlaceEditor() {

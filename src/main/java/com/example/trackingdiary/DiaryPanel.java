@@ -65,7 +65,6 @@ final class DiaryPanel extends JPanel {
     /** 특이사항 아래에 늘어놓는 그날의 영상. */
     private final JPanel videoList = new JPanel();
     private final VideoActions videoActions;
-    private final RouteView routeView = new RouteView();
     private final JPanel trackList = new JPanel();
     /** 하루에 일지가 여럿일 때 고르는 버튼. */
     private final JPanel tabs = new JPanel(new GridLayout(0, 2, 6, 6));
@@ -112,9 +111,6 @@ final class DiaryPanel extends JPanel {
         title.setFont(Theme.font(Font.BOLD, 20));
         title.setForeground(Theme.TEXT);
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
-        routeView.setAlignmentX(Component.LEFT_ALIGNMENT);
-        routeView.setToolTipText("클릭하면 지도에서 봅니다");
-        onClick(routeView, () -> onOpenMap.accept(routeView.tracks));
         trackList.setLayout(new BoxLayout(trackList, BoxLayout.Y_AXIS));
         trackList.setOpaque(false);
         trackList.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -124,7 +120,6 @@ final class DiaryPanel extends JPanel {
         top.setOpaque(false);
         top.add(title);
         top.add(Box.createVerticalStrut(12));
-        top.add(routeView);
         top.add(trackList);
         placeNames.putClientProperty("html.disable", true);
         placeNames.setFont(Theme.font(Font.PLAIN, 13));
@@ -331,12 +326,9 @@ final class DiaryPanel extends JPanel {
         editor.setCaretPosition(editor.getDocument().getLength());
     }
 
-    /** @param selected 편집 중인 일지의 GPX 파일. 하루 일기면 null이고 그날 경로를 모두 그린다. */
+    /** @param selected 편집 중인 일지의 GPX 파일. 하루 일기면 null이다. */
     void showRecord(DayRecord record, Path selected) {
         tracks = record.tracks();
-        routeView.tracks = record.allTracks().stream()
-                .filter(t -> t.summary() != null && (selected == null || t.file().equals(selected))).toList();
-        routeView.setVisible(!routeView.tracks.isEmpty());
         trackList.removeAll();
         tabs.removeAll();
         photoTracks = record.allTracks();
@@ -522,27 +514,5 @@ final class DiaryPanel extends JPanel {
         row.add(buttons, BorderLayout.EAST);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
-    }
-
-    private static final class RouteView extends JComponent {
-        List<DiaryStore.Track> tracks = List.of();
-
-        RouteView() {
-            setPreferredSize(new Dimension(360, 150));
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, 150));
-            setVisible(false);
-        }
-
-        @Override
-        protected void paintComponent(Graphics graphics) {
-            Graphics2D g = (Graphics2D) graphics.create();
-            Theme.smooth(g);
-            g.setColor(Theme.BACKGROUND);
-            g.fillRect(0, 0, getWidth(), getHeight());
-            g.setColor(Theme.LINE);
-            g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
-            Theme.paintRoutes(g, tracks.stream().map(DiaryStore.Track::summary).toList(), new Rectangle(18, 18, getWidth() - 36, getHeight() - 36), 2.8f, true);
-            g.dispose();
-        }
     }
 }
