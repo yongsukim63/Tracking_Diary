@@ -69,7 +69,7 @@ final class MainFrame extends JFrame {
     private final JPanel root = new JPanel(cards);
     private final MapPanel map;
     private final StatsPanel stats;
-    private final JLabel monthLabel = new JLabel();
+    private final MonthButton monthButton = new MonthButton(this::writtenDates, month -> select(sameDay(month)));
     private final JButton openButton = button("GPX 불러오기", this::chooseFiles);
     private final JButton excelButton = button("엑셀 ▼", this::showExcelMenu);
     private final Timer autosave = new Timer(800, e -> save());
@@ -102,8 +102,6 @@ final class MainFrame extends JFrame {
         map = new MapPanel(store.root(), new MeView(28, me, this::editMe), this::showCalendar, this::openPhotos);
         autosave.setRepeats(false);
 
-        monthLabel.setFont(Theme.font(Font.BOLD, 24));
-        monthLabel.setForeground(Theme.TEXT);
         JPanel navigation = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         navigation.setOpaque(false);
         JButton previous = button("◀", () -> select(selected.minusMonths(1)));
@@ -127,7 +125,7 @@ final class MainFrame extends JFrame {
         left.setOpaque(false);
         left.add(meView);
         left.add(Box.createHorizontalStrut(12));
-        left.add(monthLabel);
+        left.add(monthButton);
         header.add(left, BorderLayout.WEST);
         header.add(navigation, BorderLayout.EAST);
 
@@ -154,12 +152,25 @@ final class MainFrame extends JFrame {
                 }
             }
         });
-        setMinimumSize(new Dimension(1190, 600));
+        setMinimumSize(new Dimension(1230, 600));
         pack();
         Dimension screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().getSize();
         setSize(Math.min(getWidth(), screen.width), Math.min(getHeight(), screen.height)); // 작업 표시줄에 가리지 않게 한다.
         setLocationRelativeTo(null);
         select(selected);
+    }
+
+    private List<LocalDate> writtenDates() {
+        try {
+            return store.dates();
+        } catch (IOException e) {
+            return List.of(); // 일지가 있는 해를 몰라도 연도는 고를 수 있다.
+        }
+    }
+
+    /** 고른 달에서 지금과 같은 날. 그 달에 없는 날이면 마지막 날. */
+    private LocalDate sameDay(YearMonth month) {
+        return month.atDay(Math.min(selected.getDayOfMonth(), month.lengthOfMonth()));
     }
 
     private void showMe() {
@@ -351,7 +362,7 @@ final class MainFrame extends JFrame {
     private void open(LocalDate date, Path file) {
         selected = date;
         track = file;
-        monthLabel.setText(date.getYear() + "년 " + date.getMonthValue() + "월");
+        monthButton.show(YearMonth.from(date));
         try {
             DiaryForm form = store.readForm(date, file);
             diary.showText(date, store.readText(date, file), true);

@@ -1045,4 +1045,10 @@ class TrackingDiaryTest {
         var event = new java.awt.event.MouseEvent(panel, java.awt.event.MouseEvent.MOUSE_PRESSED, 0, 0, x, y, count, false);
         for (var listener : panel.getMouseListeners()) listener.mousePressed(event);
     }
+
+    @Test
+    void yearsReachFromFirstToLastJournal() {
+        assertEquals(List.of(2023, 2024, 2025, 2026), MonthButton.years(List.of(LocalDate.of(2025, 1, 1), LocalDate.of(2023, 5, 1)), 2024, 2026));
+        assertEquals(List.of(2026, 2027), MonthButton.years(List.of(), 2027, 2026));
+    }
 }
