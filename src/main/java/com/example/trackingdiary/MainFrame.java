@@ -139,7 +139,7 @@ final class MainFrame extends JFrame {
         home.add(diary, BorderLayout.EAST);
         root.add(home, "calendar");
         root.add(map, "map");
-        stats = new StatsPanel(store, this::showCalendar);
+        stats = new StatsPanel(store, new MeView(28, me, this::editMe), this::showCalendar);
         root.add(stats, "stats");
         add(root);
 
@@ -165,6 +165,7 @@ final class MainFrame extends JFrame {
     private void showMe() {
         meView.show(me);
         map.showMe(me);
+        stats.showMe(me);
     }
 
     private void editMe() {
@@ -286,6 +287,7 @@ final class MainFrame extends JFrame {
         next.setBounds(getBounds());
         next.setExtendedState(getExtendedState());
         next.setVisible(true);
+        if (stats.isShowing()) next.showStats(); // 통계를 보던 중이면 그대로 통계를 보여 준다.
         dispose();
         return next;
     }

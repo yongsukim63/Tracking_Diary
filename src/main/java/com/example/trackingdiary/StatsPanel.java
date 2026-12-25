@@ -55,6 +55,7 @@ final class StatsPanel extends JPanel {
     }
 
     private final DiaryStore store;
+    private final MeView me;
     private final JComboBox<Period> period = new JComboBox<>(Period.values());
     private final JTextField from = new JTextField(9), to = new JTextField(9);
     private final MultiChoice type = new MultiChoice("모든 종류", this::refresh), club = new MultiChoice("모든 소속", this::refresh);
@@ -73,8 +74,9 @@ final class StatsPanel extends JPanel {
     private Measure measure = Measure.DISTANCE;
     private boolean loading;
 
-    StatsPanel(DiaryStore store, Runnable onBack) {
+    StatsPanel(DiaryStore store, MeView me, Runnable onBack) {
         super(new BorderLayout());
+        this.me = me;
         this.store = store;
         setBackground(Theme.BACKGROUND);
 
@@ -84,7 +86,7 @@ final class StatsPanel extends JPanel {
         back.addActionListener(e -> onBack.run());
         JLabel title = label("운동 통계", Font.BOLD, 15);
         title.setForeground(Theme.TEXT);
-        JPanel header = row(12, back, title);
+        JPanel header = row(12, me, back, title);
         header.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE),
                 BorderFactory.createEmptyBorder(9, 0, 9, 6)));
 
@@ -210,6 +212,10 @@ final class StatsPanel extends JPanel {
             panel.add(button);
         }
         return panel;
+    }
+
+    void showMe(Me next) {
+        me.show(next);
     }
 
     /** 일지를 다시 읽는다. 처음에는 GPX를 분석하느라 시간이 걸릴 수 있다. */
