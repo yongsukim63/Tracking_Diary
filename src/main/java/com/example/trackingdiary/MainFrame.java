@@ -3,11 +3,15 @@ package com.example.trackingdiary;
 import java.awt.BorderLayout;
 import java.awt.Desktop;
 import java.awt.CardLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
+import java.awt.Insets;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
@@ -39,6 +43,7 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -48,6 +53,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JProgressBar;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
@@ -92,6 +98,7 @@ final class MainFrame extends JFrame {
     /** 운동일지 통합 문서의 전체운동일지가 시작하는 해. 그 전은 한 줄로 합쳐 적는다. */
     private static final int LOG_YEAR = 2024;
     private BlogDialog blog;
+    private SearchDialog search;
     private Me me;
     private final MeView meView;
 
@@ -125,6 +132,13 @@ final class MainFrame extends JFrame {
         JButton statsButton = button("통계", this::showStats);
         statsButton.setToolTipText("기간별 운동량을 그래프로 봅니다");
         navigation.add(statsButton);
+        JButton searchButton = button("검색", this::showSearch);
+        searchButton.setToolTipText("모든 일지에서 찾습니다 (Ctrl+F)");
+        navigation.add(searchButton);
+        // 창이 좁아도 연월을 가리지 않게 좌우 여백을 줄인다.
+        for (Component item : navigation.getComponents()) ((JButton) item).setMargin(new Insets(2, 7, 2, 7));
+        root.registerKeyboardAction(e -> showSearch(), KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         JPanel header = new JPanel(new BorderLayout());
         header.setBackground(Theme.BACKGROUND);
@@ -1125,6 +1139,25 @@ final class MainFrame extends JFrame {
         cards.show(root, "stats");
         stats.load();
         stats.requestFocusInWindow();
+    }
+
+    private void showSearch() {
+        if (!save()) return; // 방금 적은 글도 찾는다.
+        if (search == null) search = new SearchDialog(this, store, this::openFound);
+        search.open();
+    }
+
+    /** 검색에서 고른 일지를 연다. 그사이 지운 일지면 그날의 첫 일지를 연다. */
+    private void openFound(JournalSearch.Entry found) {
+        showCalendar();
+        Path file = found.file();
+        if (file != null && !trackFiles(found.date()).contains(file) && !notes(found.date()).contains(file)) {
+            select(found.date());
+            return;
+        }
+        if (!save()) return;
+        chosen = true;
+        open(found.date(), file);
     }
 
     private void openDayOnMap() {

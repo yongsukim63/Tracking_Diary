@@ -545,6 +545,24 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void findsJournals() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        hike(store, "2024-01-05", "행산 공지 야등 도구야", "등산", "8", "일반");
+        hike(store, "2024-02-02", "행산 북한산", "등산", "4", "일반");
+        store.addJournal(LocalDate.of(2024, 2, 2), "비가 와서 Trail을\n일찍 마쳤다", DiaryForm.EMPTY.with(DiaryForm.Field.SHOES, "호카"));
+        store.writeText(LocalDate.of(2024, 3, 1), "북한산 이야기");
+        List<JournalSearch.Entry> all = JournalSearch.load(store);
+        for (String[] row : new String[][] {{"북한산", "2024-03-01 2024-02-02"}, {"행산 도구야", "2024-01-05"}, {"도구야 북한산", ""},
+                {"공지", "2024-01-05"}, {"trail", "2024-02-02"}, {"호카", "2024-02-02"}, {"2024-02 행산", "2024-02-02"}, {"  ", ""}}) {
+            assertEquals(row[1], String.join(" ", JournalSearch.find(all, row[0]).stream().map(e -> e.date().toString()).toList()), row[0]);
+        }
+        JournalSearch.Entry found = JournalSearch.find(all, "일찍").get(0);
+        assertEquals("비가 와서 Trail을 일찍 마쳤다", found.excerpt("일찍"));
+        assertEquals("신발: 호카", found.excerpt("호카"));
+        assertEquals("", JournalSearch.find(all, "도구야").get(0).excerpt("도구야"), "운동명에 보이는 것은 되풀이하지 않는다");
+    }
+
+    @Test
     void listsFormsOfEveryJournal() throws IOException {
         DiaryStore store = new DiaryStore(temp.resolve("store"));
         LocalDate day = LocalDate.of(2026, 5, 3);
