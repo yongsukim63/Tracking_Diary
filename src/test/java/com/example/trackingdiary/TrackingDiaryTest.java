@@ -580,6 +580,7 @@ class TrackingDiaryTest {
         for (Object[] row : new Object[][] {
                 {"행산 공지 야등 도구야", "일반", 1, 1}, {"행산 도구야", "일반", 0, 1}, {"행산 공지 해외원정 후지산", "일반", 2, 2},
                 {"행산 공지 근교 청계산", "정기산행", 1, 2}, {"행산 초급종주교육", "교육산행", 1, 1},
+                {"행산 공지 근교 우면산", "교육산행", 2, 1}, {"행산 공지 해외원정 후지산", "교육산행", 2, 2}, {"(행산) 공지 근교 우면산", "교육산행", 0, 0},
                 {"(행산) 공지 근교 관악산", "일반", 0, 0}, {"천지 공지 야등 우면산", "정기산행", 0, 0}, {"", "일반", 0, 0}}) {
             DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, (String) row[0]).with(DiaryForm.Field.FEATURE, (String) row[1]);
             assertEquals(row[2], form.noticeScore(), "공지점수 " + row[0]);

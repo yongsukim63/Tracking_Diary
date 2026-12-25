@@ -140,10 +140,11 @@ record DiaryForm(Map<Field, String> values) {
         return get(field).isEmpty() ? derived(field) : get(field);
     }
 
-    /** 이 일지의 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정은 2점, 공지가 아닌 교육산행은 1점. */
+    /** 이 일지의 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정과 교육산행은 2점, 공지가 아닌 교육산행은 1점. */
     int noticeScore() {
-        if (!shown(Field.NOTICE).equals("공지")) return get(Field.FEATURE).equals("교육산행") ? 1 : 0;
-        return !shown(Field.CLUB).equals("행산") ? 0 : shown(Field.NOTICE_KIND).equals("해외원정") ? 2 : 1;
+        boolean lesson = get(Field.FEATURE).equals("교육산행");
+        if (!shown(Field.NOTICE).equals("공지")) return lesson ? 1 : 0;
+        return !shown(Field.CLUB).equals("행산") ? 0 : lesson || shown(Field.NOTICE_KIND).equals("해외원정") ? 2 : 1;
     }
 
     /** 이 일지의 행산 산행점수. 행산 산행은 1점, 해외원정은 2점이고 정기산행은 1점을 더한다. */

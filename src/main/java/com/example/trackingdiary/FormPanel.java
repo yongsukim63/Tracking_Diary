@@ -73,7 +73,7 @@ final class FormPanel extends JPanel {
         choice(Field.NOTICE, DiaryForm.NOTICES, 7, 2);
         choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 8, 0);
         choice(Field.FEATURE, DiaryForm.FEATURES, 8, 2);
-        score("공지점수", noticeScore, 0, "이 일지까지 쌓인 행산 공지점수입니다. 행산 공지 1점, 해외원정 공지 2점, 공지가 아닌 교육산행 1점");
+        score("공지점수", noticeScore, 0, "이 일지까지 쌓인 행산 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
         score("산행점수", hikeScore, 2, "이 일지까지 쌓인 행산 산행점수입니다. 행산 산행 1점, 해외원정 2점, 정기산행은 1점 추가");
         remark(10);
         for (Field field : DiaryForm.DERIVED) {

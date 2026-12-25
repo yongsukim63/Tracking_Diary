@@ -72,7 +72,7 @@ final class ExcelLog {
         }
 
         double noticeKm() {
-            return notice == 1 || announced() ? hangsanKm() : 0;
+            return notice > 0 || announced() ? hangsanKm() : 0;
         }
 
         double[] sums() {
