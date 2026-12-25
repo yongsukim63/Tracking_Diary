@@ -140,6 +140,20 @@ public final class DiaryStore {
         return withDiary(date, result);
     }
 
+    /** 그날 모든 일지의 입력칸. 모든 날짜를 빨리 훑을 수 있게 폴더를 한 번만 읽는다. */
+    List<DiaryForm> forms(LocalDate date) throws IOException {
+        List<Path> all = files(dir(date), f -> true);
+        List<DiaryForm> forms = new ArrayList<>();
+        for (Path file : all) {
+            String name = file.getFileName().toString();
+            if (!name.endsWith(FORM)) continue;
+            // GPX를 잃은 입력칸은 일지로 보이지 않으므로 뺀다.
+            Path owner = file.resolveSibling(name.substring(0, name.length() - FORM.length()));
+            if (name.equals(DIARY_FORM) || isNote(owner) || all.contains(owner)) forms.add(DiaryForm.read(read(file)));
+        }
+        return forms;
+    }
+
     private List<Track> withDiary(LocalDate date, List<Track> tracks) throws IOException {
         List<Track> result = new ArrayList<>(tracks);
         Track diary = new Track(null, null, readText(date), readForm(date, null));

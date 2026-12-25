@@ -493,6 +493,100 @@ class TrackingDiaryTest {
         assertFalse(Files.exists(first.getParent()));
     }
 
+    private static void hike(DiaryStore store, String date, String name, String type, String km, String feature) throws IOException {
+        store.addJournal(LocalDate.parse(date), "", DiaryForm.EMPTY.with(DiaryForm.Field.NAME, name).with(DiaryForm.Field.TYPE, type)
+                .with(DiaryForm.Field.DISTANCE, km).with(DiaryForm.Field.START, "23:00").with(DiaryForm.Field.END, "01:00:30")
+                .with(DiaryForm.Field.FEATURE, feature));
+    }
+
+    private static List<String> cells(ExcelFile.Sheet sheet, int row, int from, int to) {
+        return java.util.stream.IntStream.range(from, to)
+                .mapToObj(c -> sheet.rows().get(row).get(c)).map(c -> c == null ? "" : c.value().replaceAll("\\.0$", "")).toList();
+    }
+
+    @Test
+    void exportsLogWorkbook() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        hike(store, "2023-12-30", "행산 공지 근교 청계산", "등산", "10", "정기산행");
+        hike(store, "2024-01-05", "행산 공지 야등 도구야", "등산", "8", "일반");
+        hike(store, "2024-01-06", "출근", "자전거", "20", "일반");
+        hike(store, "2024-02-01", "(행산) 공지 해외 후지산", "등산", "6", "일반");
+        hike(store, "2024-02-02", "행산 북한산", "등산", "4", "일반");
+        store.addJournal(LocalDate.of(2024, 2, 3), "운동을 쉰 날", DiaryForm.EMPTY);
+        Path file = temp.resolve("log.xlsx");
+        assertEquals(4, ExcelLog.since(store, 2024, file).count());
+        List<ExcelFile.Sheet> sheets = ExcelFile.read(file).sheets();
+        assertEquals(List.of("전체운동일지", "행산산행일지", "행산공지산행"), sheets.stream().map(ExcelFile.Sheet::name).toList());
+        ExcelFile.Sheet all = sheets.get(0), club = sheets.get(1), notice = sheets.get(2);
+        assertEquals(List.of("전체누적", "", "5", "48"), cells(all, 0, 18, 22));
+        assertEquals(List.of("~2023년", "", "1", "10"), cells(all, 1, 18, 22));
+        assertEquals(List.of("2024년~", "", "4", "38"), cells(all, 2, 18, 22));
+        assertEquals(List.of("2", "45296", "1", "2", "행산", "야등", "행산 공지 야등 도구야", "등산", "8", "120", "2", "0", "4",
+                "8", "8", "8", "8", "8", "18", "일반", ""), cells(all, 4, 0, 21));
+        assertEquals(List.of("20", "0", "0", "0", "0", "38", "일반", "2", "28", "1", "8", "1", "8", "8", "1", "8", "1", "1", "0", "0"),
+                cells(all, 5, 13, 33), "달의 마지막 줄에 그달의 합계를 적는다");
+        assertEquals(8, all.rows().size(), "운동을 적지 않은 하루 일기는 넣지 않는다");
+
+        assertEquals(6, club.rows().size(), "행산 시트에는 그 전의 산행도 넣는다");
+        assertEquals(List.of("1", "2", "45290"), cells(club, 2, 0, 3));
+        assertEquals(List.of("3", "3", "45323", "0", "2", "(행산)", "해외원정"), cells(club, 4, 0, 7));
+        assertEquals("28", club.rows().get(0).get(14).value().replace(".0", ""));
+        assertEquals(5, notice.rows().size());
+        assertEquals(List.of("3", "45323", "0", "2", "(행산)", "해외원정"), cells(notice, 4, 0, 6));
+
+        assertEquals(2, ExcelLog.month(store, java.time.YearMonth.of(2024, 2), file).count());
+        sheets = ExcelFile.read(file).sheets();
+        assertEquals(List.of("~2024년 1월", "", "3"), cells(sheets.get(0), 1, 18, 21));
+        assertEquals(List.of("4", "45323"), cells(sheets.get(0), 4, 0, 2), "연번은 처음부터 이어 센다");
+        assertEquals(List.of("3", "3", "45323"), cells(sheets.get(1), 2, 0, 3));
+        assertEquals(0, ExcelLog.month(store, java.time.YearMonth.of(2020, 1), file).count());
+        ExcelFile.read(file);
+    }
+
+    @Test
+    void listsFormsOfEveryJournal() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        for (String name : List.of("가", "나", "다")) store.addJournal(day, "", DiaryForm.EMPTY.with(DiaryForm.Field.NAME, name));
+        Path dir = store.root().resolve(day.toString());
+        Files.writeString(dir.resolve("a.gpx"), "x");
+        Files.writeString(dir.resolve("a.gpx.form"), "운동명: 라\n");
+        Files.writeString(dir.resolve("lost.gpx.form"), "운동명: 마\n");
+        assertEquals(java.util.Set.of("가", "나", "다", "라"), store.forms(day).stream().map(f -> f.get(DiaryForm.Field.NAME))
+                .collect(java.util.stream.Collectors.toSet()), "GPX 없는 입력칸은 세지 않는다");
+        assertEquals(store.journals(day, f -> true).size(), store.forms(day).size());
+    }
+
+    @Test
+    void continuesScoresFromBase() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        hike(store, "2023-12-30", "행산 공지 근교 청계산", "등산", "10", "일반");
+        hike(store, "2024-01-02", "청계산", "등산", "8", "일반");
+        hike(store, "2024-01-05", "행산 공지 야등 도구야", "등산", "8", "정기산행");
+        assertEquals(ScoreBase.NONE, ScoreBase.load(store.root()));
+        Path file = store.root().resolve(ScoreBase.FILE), log = temp.resolve("log.xlsx");
+        Files.writeString(file, "until=2023-12-31\nnotice=487\nhike=818\n");
+        ExcelLog.since(store, 2024, log);
+        List<ExcelFile.Sheet> sheets = ExcelFile.read(log).sheets();
+        assertEquals(List.of("487", "488"), List.of(cells(sheets.get(0), 4, 3, 4).get(0), cells(sheets.get(0), 5, 3, 4).get(0)));
+        assertEquals("1", cells(sheets.get(1), 2, 1, 2).get(0), "그 전 날짜는 식으로 센다");
+        assertEquals(List.of("820", "45296", "1", "488"), cells(sheets.get(1), 3, 1, 5));
+        Files.writeString(file, "until=2023\n");
+        assertThrows(IOException.class, () -> ScoreBase.load(store.root()));
+    }
+
+    @Test
+    void scoresHangsanJournals() {
+        for (Object[] row : new Object[][] {
+                {"행산 공지 야등 도구야", "일반", 1, 1}, {"행산 도구야", "일반", 0, 1}, {"행산 공지 해외원정 후지산", "일반", 2, 2},
+                {"행산 공지 근교 청계산", "정기산행", 1, 2}, {"행산 초급종주교육", "교육산행", 1, 1},
+                {"(행산) 공지 근교 관악산", "일반", 0, 0}, {"천지 공지 야등 우면산", "정기산행", 0, 0}, {"", "일반", 0, 0}}) {
+            DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, (String) row[0]).with(DiaryForm.Field.FEATURE, (String) row[1]);
+            assertEquals(row[2], form.noticeScore(), "공지점수 " + row[0]);
+            assertEquals(row[3], form.hikeScore(), "산행점수 " + row[0]);
+        }
+    }
+
     @Test
     void readsNoticeFromAnywhereInName() {
         for (String[] row : new String[][] {

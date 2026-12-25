@@ -23,6 +23,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
@@ -30,10 +31,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JButton;
@@ -83,6 +84,13 @@ final class MainFrame extends JFrame {
     private Map<LocalDate, DayRecord> records = new HashMap<>();
     private int loadId;
     private boolean dirty;
+    /** 날짜마다 그날 일지의 공지점수와 산행점수를 더한 값. 아직 읽지 못했으면 null. */
+    private TreeMap<LocalDate, int[]> scores;
+    private ScoreBase scoreBase = ScoreBase.NONE;
+    private int scoreId;
+    private boolean scoring;
+    /** 운동일지 통합 문서의 전체운동일지가 시작하는 해. 그 전은 한 줄로 합쳐 적는다. */
+    private static final int LOG_YEAR = 2024;
     private BlogDialog blog;
     private Me me;
     private final MeView meView;
@@ -376,7 +384,8 @@ final class MainFrame extends JFrame {
         }
         if (!YearMonth.from(date).equals(loadedMonth)) {
             records = new HashMap<>();
-            loadMonth();
+            // 달만 옮길 때는 세어 둔 점수가 그대로 맞는다.
+            loadMonth(loadedMonth == null || scores == null && !scoring);
         }
         refresh();
     }
@@ -384,12 +393,86 @@ final class MainFrame extends JFrame {
     private void refresh() {
         calendar.show(selected, records);
         diary.showRecord(records.getOrDefault(selected, DayRecord.EMPTY), track);
+        showScores();
+    }
+
+    /** 앞의 일지까지 쌓인 점수를 세어 보여 준다. 같은 날에는 먼저 시작한 일지를 앞에 둔다. */
+    private void showScores() {
+        if (scores == null) {
+            diary.showScores(null);
+            return;
+        }
+        boolean based = scoreBase.covers(selected);
+        int[] before = based ? new int[] {scoreBase.notice(), scoreBase.hike()} : new int[] {0, 0};
+        for (int[] day : (based ? scores.subMap(scoreBase.until(), false, selected, false) : scores.headMap(selected)).values()) {
+            addScore(before, day[0], day[1]);
+        }
+        DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
+        LocalTime start = diary.form().time(DiaryForm.Field.START);
+        boolean passed = false;
+        for (DiaryStore.Track journal : record.journals()) {
+            if (Objects.equals(journal.file(), track)) {
+                passed = true;
+                continue;
+            }
+            LocalTime other = journal.form().time(DiaryForm.Field.START);
+            int order = Comparator.nullsLast(Comparator.<LocalTime>naturalOrder()).compare(other, start);
+            if (order < 0 || order == 0 && !passed) addScore(before, journal.form().noticeScore(), journal.form().hikeScore());
+        }
+        diary.showScores(before);
+    }
+
+    private static void addScore(int[] to, int notice, int hike) {
+        to[0] += notice;
+        to[1] += hike;
+    }
+
+    private static int[] score(List<DiaryForm> forms) {
+        int[] sum = {0, 0};
+        for (DiaryForm form : forms) addScore(sum, form.noticeScore(), form.hikeScore());
+        return sum;
+    }
+
+    /** 모든 일지의 점수를 뒤에서 다시 센다. */
+    private void loadScores() {
+        int id = ++scoreId;
+        scoring = true;
+        new SwingWorker<TreeMap<LocalDate, int[]>, Void>() {
+            private ScoreBase base;
+
+            @Override
+            protected TreeMap<LocalDate, int[]> doInBackground() throws IOException {
+                base = ScoreBase.load(store.root());
+                TreeMap<LocalDate, int[]> result = new TreeMap<>();
+                for (LocalDate date : store.dates()) result.put(date, score(store.forms(date)));
+                return result;
+            }
+
+            @Override
+            protected void done() {
+                if (id != scoreId) return; // 그사이 일지가 바뀌어 다시 세고 있다.
+                scoring = false;
+                try {
+                    scores = get();
+                    scoreBase = base;
+                } catch (InterruptedException | ExecutionException e) {
+                    scores = null; // 틀린 점수를 보여 주느니 비워 둔다.
+                }
+                showScores();
+            }
+        }.execute();
     }
 
     private void loadMonth() {
+        loadMonth(true);
+    }
+
+    /** @param changed 다른 날짜의 일지도 바뀌었을 수 있어 점수를 다시 셀지 */
+    private void loadMonth(boolean changed) {
         YearMonth month = YearMonth.from(selected);
         loadedMonth = month;
         int id = ++loadId;
+        if (changed) loadScores();
         new SwingWorker<Map<LocalDate, DayRecord>, Void>() {
             @Override
             protected Map<LocalDate, DayRecord> doInBackground() {
@@ -442,6 +525,7 @@ final class MainFrame extends JFrame {
         dirty = true;
         chosen = true;
         diary.setStatus("입력 중…");
+        showScores();
         autosave.restart();
     }
 
@@ -460,6 +544,8 @@ final class MainFrame extends JFrame {
         }
         dirty = false;
         records.put(selected, records.getOrDefault(selected, DayRecord.EMPTY).withDiary(track, text, form));
+        if (scoring) loadScores(); // 세는 동안 바뀐 일지가 빠지지 않게 다시 센다.
+        else if (scores != null) scores.put(selected, score(records.get(selected).journals().stream().map(DiaryStore.Track::form).toList()));
         calendar.show(selected, records);
         diary.setStatus("저장됨");
         return true;
@@ -764,8 +850,9 @@ final class MainFrame extends JFrame {
         JPopupMenu menu = new JPopupMenu();
         YearMonth month = YearMonth.from(selected);
         String name = month.getYear() + "년 " + month.getMonthValue() + "월";
-        addItem(menu, name + " 일지 내보내기…", () -> exportExcel("운동일지 " + month, d -> YearMonth.from(d).equals(month)));
-        addItem(menu, "전체 일지 내보내기…", () -> exportExcel("운동일지 전체", d -> true));
+        addItem(menu, name + " 일지 내보내기…", () -> exportExcel("운동일지 " + month, file -> ExcelLog.month(store, month, file)));
+        addItem(menu, LOG_YEAR + "년부터 전체 일지 내보내기…", () -> exportExcel("운동일지(" + LOG_YEAR + "~)", file -> ExcelLog.since(store, LOG_YEAR, file)));
+        addItem(menu, "훈련내용까지 내보내기(다시 가져오기용)…", () -> exportExcel("운동일지 훈련내용", file -> ExcelDiary.write(store, d -> true, file)));
         menu.addSeparator();
         addItem(menu, "엑셀에서 가져오기…", this::importExcel);
         addItem(menu, "가져오기 취소…", this::undoImport);
@@ -786,7 +873,11 @@ final class MainFrame extends JFrame {
         return chooser;
     }
 
-    private void exportExcel(String name, Predicate<LocalDate> chosen) {
+    private interface Export {
+        ExcelDiary.Exported to(Path file) throws IOException;
+    }
+
+    private void exportExcel(String name, Export export) {
         if (!save()) return;
         JFileChooser chooser = excelChooser("엑셀로 내보내기");
         chooser.setSelectedFile(new File(name + ".xlsx"));
@@ -794,7 +885,7 @@ final class MainFrame extends JFrame {
         String path = chooser.getSelectedFile().getPath();
         Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(".xlsx") ? path : path + ".xlsx");
         if (Files.exists(file) && !confirm(file.getFileName() + " 파일이 이미 있습니다.\n이 파일의 내용을 지우고 새로 저장할까요?")) return;
-        busy("엑셀로 내보내는 중…", () -> ExcelDiary.write(store, chosen, file), done -> {
+        busy("엑셀로 내보내는 중…", () -> export.to(file), done -> {
             String message = "일지 " + done.count() + "건을 저장했습니다.\n" + file;
             if (done.cut() > 0) message += "\n엑셀 칸에 다 들어가지 않는 긴 글 " + done.cut() + "건은 뒷부분을 잘랐습니다.";
             JOptionPane.showMessageDialog(this, message, "엑셀로 내보내기", JOptionPane.INFORMATION_MESSAGE);

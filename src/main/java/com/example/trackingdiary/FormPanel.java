@@ -34,6 +34,8 @@ import javax.swing.text.JTextComponent;
 /** 운동일지 엑셀과 같은 입력칸. */
 final class FormPanel extends JPanel {
     private final Map<Field, JTextComponent> texts = new EnumMap<>(Field.class);
+    /** 계산해 보여 주기만 하는 칸. */
+    private final JTextField noticeScore = new JTextField(), hikeScore = new JTextField();
     private final JComboBox<String> shoes = new JComboBox<>();
     /** 소속, 공지, 공지종류를 마지막으로 맞춘 운동명. */
     private DiaryForm named = DiaryForm.EMPTY;
@@ -71,7 +73,9 @@ final class FormPanel extends JPanel {
         choice(Field.NOTICE, DiaryForm.NOTICES, 7, 2);
         choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 8, 0);
         choice(Field.FEATURE, DiaryForm.FEATURES, 8, 2);
-        remark(9);
+        score("공지점수", noticeScore, 0, "이 일지까지 쌓인 행산 공지점수입니다. 행산 공지 1점, 해외원정 공지 2점, 공지가 아닌 교육산행 1점");
+        score("산행점수", hikeScore, 2, "이 일지까지 쌓인 행산 산행점수입니다. 행산 산행 1점, 해외원정 2점, 정기산행은 1점 추가");
+        remark(10);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 따라 채워지며, 직접 고칠 수도 있습니다");
         }
@@ -82,17 +86,41 @@ final class FormPanel extends JPanel {
                 GridBagConstraints.HORIZONTAL, new Insets(2, column == 0 ? 0 : 6, 2, 0), 0, 0);
     }
 
+    private void score(String name, JTextField output, int column, String help) {
+        output.setEditable(false);
+        output.setFocusable(false);
+        output.setDropTarget(null);
+        output.setToolTipText(help);
+        place(name, output, 9, column, 1);
+    }
+
+    /** 이 일지까지 쌓인 점수와 이 일지의 점수를 보여 준다. 아직 세지 못했으면 비운다.
+     *  @param before 앞의 일지까지 쌓인 공지점수와 산행점수. 모르면 null */
+    void showScores(int[] before) {
+        DiaryForm form = form();
+        noticeScore.setText(before == null ? "" : score(before[0], form.noticeScore()));
+        hikeScore.setText(before == null ? "" : score(before[1], form.hikeScore()));
+    }
+
+    private static String score(int before, int own) {
+        return before + own + (own == 0 ? "" : " (+" + own + ")");
+    }
+
     private void place(Field field, JComponent input, int row, int column, int width) {
-        JLabel label = new JLabel(field.label);
+        place(field.label, input, row, column, width);
+        inputs.add(input);
+    }
+
+    private void place(String name, JComponent input, int row, int column, int width) {
+        JLabel label = new JLabel(name);
         label.setFont(Theme.font(Font.PLAIN, 12));
         label.setForeground(Theme.MUTED);
         label.setLabelFor(input);
         add(label, at(row, column, 1, 0));
         input.setFont(Theme.font(Font.PLAIN, 13));
-        input.getAccessibleContext().setAccessibleName(field.label);
+        input.getAccessibleContext().setAccessibleName(name);
         input.setPreferredSize(new Dimension(60, 26)); // 긴 글이 칸을 넓히지 않게 한다.
         add(input, at(row, column + 1, width, 1));
-        inputs.add(input);
     }
 
     /** 여러 줄을 적는 특이사항 칸. */

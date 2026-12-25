@@ -140,6 +140,23 @@ record DiaryForm(Map<Field, String> values) {
         return get(field).isEmpty() ? derived(field) : get(field);
     }
 
+    /** 이 일지의 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정은 2점, 공지가 아닌 교육산행은 1점. */
+    int noticeScore() {
+        if (!shown(Field.NOTICE).equals("공지")) return get(Field.FEATURE).equals("교육산행") ? 1 : 0;
+        return !shown(Field.CLUB).equals("행산") ? 0 : shown(Field.NOTICE_KIND).equals("해외원정") ? 2 : 1;
+    }
+
+    /** 이 일지의 행산 산행점수. 행산 산행은 1점, 해외원정은 2점이고 정기산행은 1점을 더한다. */
+    int hikeScore() {
+        boolean abroad = shown(Field.NOTICE_KIND).equals("해외원정") || get(Field.FEATURE).equals("해외원정");
+        return (!shown(Field.CLUB).equals("행산") ? 0 : abroad ? 2 : 1) + (hangsan() && get(Field.FEATURE).equals("정기산행") ? 1 : 0);
+    }
+
+    /** (행산)까지 넣은 행산의 산행인지. */
+    boolean hangsan() {
+        return List.of("행산", "(행산)").contains(shown(Field.CLUB));
+    }
+
     /** 정해지는 값과 같은 칸은 비워, 운동명을 고치면 따라 바뀌게 한다. */
     DiaryForm withoutDerived() {
         DiaryForm form = this;

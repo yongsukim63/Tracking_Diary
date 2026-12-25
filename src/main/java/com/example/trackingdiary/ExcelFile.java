@@ -29,7 +29,27 @@ final class ExcelFile {
     /** 엑셀 칸 하나에 들어가는 최대 글자 수. */
     static final int MAX_TEXT = 32_767;
 
-    enum Style { NORMAL, DATE, MINUTES, SECONDS, HEADER }
+    /** 앞의 다섯은 일지 표에, 나머지는 운동일지 통합 문서의 표에 쓴다. */
+    enum Style {
+        NORMAL(0, 0, 0, false, false), DATE(164, 0, 0, false, false), MINUTES(20, 0, 0, false, false),
+        SECONDS(21, 0, 0, false, false), HEADER(0, 1, 2, false, false),
+        LABEL(0, 0, 0, true, true), TITLE_RED(0, 2, 0, true, true), TITLE_FILL(0, 0, 3, true, true),
+        BOX(0, 0, 0, true, false), BOX_DECIMAL(165, 0, 0, true, false),
+        FILL(0, 0, 3, true, false), FILL_DATE(14, 0, 3, true, false), FILL_DECIMAL(165, 0, 3, true, false),
+        SUM(3, 0, 0, false, false), SUM_RED(3, 2, 0, false, false),
+        SUM_DECIMAL(166, 0, 0, false, false), SUM_RED_DECIMAL(166, 2, 0, false, false);
+
+        private final int format, font, fill;
+        private final boolean border, center;
+
+        Style(int format, int font, int fill, boolean border, boolean center) {
+            this.format = format;
+            this.font = font;
+            this.fill = fill;
+            this.border = border;
+            this.center = center;
+        }
+    }
 
     /** @param number 수로 저장된 칸인지. 날짜와 시각도 수다. */
     record Cell(String value, boolean number, Style style) {
@@ -44,6 +64,11 @@ final class ExcelFile {
 
     /** @param rows 줄마다 열 번호(0부터)와 값. 빈칸은 없다. */
     record Sheet(String name, List<Map<Integer, Cell>> rows) {}
+
+    /** 저장할 시트.
+     *  @param heads  고정해 둘 위쪽 줄 수. 그 마지막 줄이 제목이다.
+     *  @param frozen 고정해 둘 왼쪽 열 수 */
+    record Table(String name, int[] widths, int heads, int frozen, List<List<Cell>> rows) {}
 
     /** @param from1904 날짜를 1904년부터 세는 파일인지 */
     record Book(List<Sheet> sheets, boolean from1904) {}
@@ -180,6 +205,19 @@ final class ExcelFile {
 
     /** 첫 줄이 제목인 표 하나를 저장한다. null인 칸은 비운다. */
     static void write(Path file, String sheet, int[] widths, List<List<Cell>> rows) throws IOException {
+        write(file, List.of(new Table(sheet, widths, 1, 0, rows)));
+    }
+
+    static void write(Path file, List<Table> tables) throws IOException {
+        StringBuilder parts = new StringBuilder(), links = new StringBuilder(), sheets = new StringBuilder();
+        for (int i = 1; i <= tables.size(); i++) {
+            parts.append("<Override PartName=\"/xl/worksheets/sheet").append(i)
+                    .append(".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+            links.append("<Relationship Id=\"rId").append(i).append("\" Type=\"").append(RELATIONS)
+                    .append("/worksheet\" Target=\"worksheets/sheet").append(i).append(".xml\"/>");
+            sheets.append("<sheet name=\"").append(escape(tables.get(i - 1).name)).append("\" sheetId=\"").append(i)
+                    .append("\" r:id=\"rId").append(i).append("\"/>");
+        }
         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
             try (OutputStream out = Files.newOutputStream(temp); ZipOutputStream zip = new ZipOutputStream(out)) {
@@ -190,18 +228,17 @@ final class ExcelFile {
                         + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
                         + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
                         + "<Override PartName=\"/xl/workbook.xml\" ContentType=\"" + types + "sheet.main+xml\"/>"
-                        + "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"" + types + "worksheet+xml\"/>"
+                        + parts
                         + "<Override PartName=\"/xl/styles.xml\" ContentType=\"" + types + "styles+xml\"/></Types>");
                 String rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
                 put(zip, "_rels/.rels", head + rels + "<Relationship Id=\"rId1\" Type=\"" + RELATIONS
                         + "/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
-                put(zip, "xl/_rels/workbook.xml.rels", head + rels + "<Relationship Id=\"rId1\" Type=\"" + RELATIONS
-                        + "/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"" + RELATIONS
+                put(zip, "xl/_rels/workbook.xml.rels", head + rels + links + "<Relationship Id=\"rId" + (tables.size() + 1) + "\" Type=\"" + RELATIONS
                         + "/styles\" Target=\"styles.xml\"/></Relationships>");
                 put(zip, "xl/workbook.xml", head + "<workbook xmlns=\"" + MAIN + "\" xmlns:r=\"" + RELATIONS
-                        + "\"><sheets><sheet name=\"" + escape(sheet) + "\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+                        + "\"><sheets>" + sheets + "</sheets></workbook>");
                 put(zip, "xl/styles.xml", head + styles());
-                put(zip, "xl/worksheets/sheet1.xml", head + sheet(widths, rows));
+                for (int i = 1; i <= tables.size(); i++) put(zip, "xl/worksheets/sheet" + i + ".xml", head + sheet(tables.get(i - 1)));
             }
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
         } finally {
@@ -217,23 +254,35 @@ final class ExcelFile {
 
     /** cellXfs의 순서는 {@link Style}과 같다. */
     private static String styles() {
-        String xf = "<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" "
-                + "applyFont=\"1\" applyFill=\"1\" applyAlignment=\"1\"><alignment vertical=\"%s\"/></xf>";
-        String font = "<sz val=\"11\"/><name val=\"맑은 고딕\"/><family val=\"2\"/>";
-        return "<styleSheet xmlns=\"" + MAIN + "\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"yyyy\\-mm\\-dd\"/></numFmts>"
-                + "<fonts count=\"2\"><font>" + font + "</font><font><b/>" + font + "</font></fonts>"
-                + "<fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>"
-                + "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE6F2EC\"/></patternFill></fill></fills>"
-                + "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
+        String font = "<name val=\"맑은 고딕\"/><family val=\"2\"/>", size = "<sz val=\"11\"/>";
+        String line = " style=\"thin\"><color auto=\"1\"/></";
+        StringBuilder xfs = new StringBuilder();
+        for (Style s : Style.values()) {
+            xfs.append(("<xf numFmtId=\"%d\" fontId=\"%d\" fillId=\"%d\" borderId=\"%d\" xfId=\"0\" applyNumberFormat=\"1\" "
+                    + "applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment%s vertical=\"%s\"/></xf>")
+                    .formatted(s.format, s.font, s.fill, s.border ? 1 : 0, s.center ? " horizontal=\"center\"" : "",
+                            s == Style.HEADER || s.border ? "center" : "top"));
+        }
+        return "<styleSheet xmlns=\"" + MAIN + "\"><numFmts count=\"3\"><numFmt numFmtId=\"164\" formatCode=\"yyyy\\-mm\\-dd\"/>"
+                + "<numFmt numFmtId=\"165\" formatCode=\"0.0\"/><numFmt numFmtId=\"166\" formatCode=\"#,##0.0\"/></numFmts>"
+                + "<fonts count=\"3\"><font>" + size + font + "</font><font><b/>" + size + font + "</font>"
+                + "<font>" + size + "<color rgb=\"FFFF0000\"/>" + font + "</font></fonts>"
+                + "<fills count=\"4\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>"
+                + "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE6F2EC\"/></patternFill></fill>"
+                + "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFFCC99\"/></patternFill></fill></fills>"
+                + "<borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border>"
+                + "<border><left" + line + "left><right" + line + "right><top" + line + "top><bottom" + line + "bottom><diagonal/></border></borders>"
                 + "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
-                + "<cellXfs count=\"5\">" + xf.formatted(0, 0, 0, "top") + xf.formatted(164, 0, 0, "top")
-                + xf.formatted(20, 0, 0, "top") + xf.formatted(21, 0, 0, "top") + xf.formatted(0, 1, 2, "center")
-                + "</cellXfs></styleSheet>";
+                + "<cellXfs count=\"" + Style.values().length + "\">" + xfs + "</cellXfs></styleSheet>";
     }
 
-    private static String sheet(int[] widths, List<List<Cell>> rows) {
+    private static String sheet(Table table) {
+        int[] widths = table.widths;
+        List<List<Cell>> rows = table.rows;
+        String corner = columnName(table.frozen) + (table.heads + 1);
         StringBuilder x = new StringBuilder("<worksheet xmlns=\"" + MAIN + "\"><sheetViews><sheetView workbookViewId=\"0\">"
-                + "<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>"
+                + "<pane" + (table.frozen > 0 ? " xSplit=\"" + table.frozen + "\"" : "") + " ySplit=\"" + table.heads + "\" topLeftCell=\"" + corner
+                + "\" activePane=\"" + (table.frozen > 0 ? "bottomRight" : "bottomLeft") + "\" state=\"frozen\"/></sheetView></sheetViews>"
                 + "<sheetFormatPr defaultRowHeight=\"16.5\"/><cols>");
         for (int i = 0; i < widths.length; i++) {
             x.append("<col min=\"%d\" max=\"%d\" width=\"%d\" customWidth=\"1\"/>".formatted(i + 1, i + 1, widths[i]));
@@ -245,14 +294,16 @@ final class ExcelFile {
             List<Cell> row = rows.get(r);
             for (int c = 0; c < row.size(); c++) {
                 Cell cell = row.get(c);
-                if (cell == null || cell.value.isEmpty()) continue;
+                if (cell == null || cell.value.isEmpty() && !cell.style.border) continue;
                 x.append("<c r=\"").append(columnName(c)).append(r + 1).append("\" s=\"").append(cell.style.ordinal()).append('"');
-                if (cell.number) x.append("><v>").append(cell.value).append("</v></c>");
+                if (cell.value.isEmpty()) x.append("/>");
+                else if (cell.number) x.append("><v>").append(cell.value).append("</v></c>");
                 else x.append(" t=\"inlineStr\"><is><t xml:space=\"preserve\">").append(escape(cell.value)).append("</t></is></c>");
             }
             x.append("</row>");
         }
-        return x.append("</sheetData><autoFilter ref=\"A1:").append(columnName(widths.length - 1)).append(Math.max(1, rows.size()))
+        return x.append("</sheetData><autoFilter ref=\"A").append(table.heads).append(':')
+                .append(columnName(widths.length - 1)).append(Math.max(table.heads, rows.size()))
                 .append("\"/></worksheet>").toString();
     }
 

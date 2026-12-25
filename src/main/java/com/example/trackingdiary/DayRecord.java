@@ -40,6 +40,14 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
         return all;
     }
 
+    /** 그날의 모든 일지. 하루 일기는 file이 null이다. */
+    List<DiaryStore.Track> journals() {
+        List<DiaryStore.Track> all = new ArrayList<>(tracks);
+        if (!text.isBlank() || !form.isEmpty()) all.add(new DiaryStore.Track(null, null, text, form));
+        all.addAll(notes);
+        return all;
+    }
+
     /** GPX가 없는 일지가 있는지. */
     boolean hasLooseJournal() {
         return !text.isBlank() || !form.isEmpty() || !notes.isEmpty();
