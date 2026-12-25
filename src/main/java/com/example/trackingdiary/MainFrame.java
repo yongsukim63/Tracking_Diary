@@ -1120,7 +1120,7 @@ final class MainFrame extends JFrame {
                     String heading = date.toString();
                     if (!paths.isEmpty()) {
                         double distance = imported.stream().mapToDouble(t -> t.summary().distanceM()).sum();
-                        heading += "   " + imported.get(0).file().getFileName().toString().replaceFirst("(?i)\\.gpx$", "")
+                        heading += "   " + imported.get(0).fileName()
                                 + (imported.size() > 1 ? " 외 " + (imported.size() - 1) + "개" : "")
                                 + "   " + DiaryWriter.distance(distance);
                     }
@@ -1154,12 +1154,13 @@ final class MainFrame extends JFrame {
             List<TrackPath> paths = new ArrayList<>();
             for (Path file : files) paths.add(GpxAnalyzer.readPath(file));
             return paths;
-        }, this::makeVideo);
+        }, paths -> makeVideo(paths, routed ? "" : DiaryStore.Track.fileName(files.get(0))));
     }
 
-    private void makeVideo(List<TrackPath> paths) {
+    /** @param fileName 제목으로 쓸 GPX 파일 이름. 위치를 이은 경로면 빈 글 */
+    private void makeVideo(List<TrackPath> paths, String fileName) {
         DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
-        String name = diary.form().get(DiaryForm.Field.NAME);
+        String name = fileName.isEmpty() ? diary.form().get(DiaryForm.Field.NAME) : fileName;
         if (name.isEmpty() && !record.summaries().isEmpty()) name = record.summaries().get(0).name();
         String date = DateTimeFormatter.ofPattern("yyyy. M. d. (E)", Locale.KOREAN).format(selected);
         LocalDate day = selected;

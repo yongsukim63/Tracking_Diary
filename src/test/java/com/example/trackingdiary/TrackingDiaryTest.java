@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -153,7 +154,7 @@ class TrackingDiaryTest {
         store.writeText(day, morning, "오전 글");
         assertEquals(List.of("오전 글", "먼저 쓴 글"), store.tracks(day).stream().map(DiaryStore.Track::text).toList(),
                 "출발한 순서");
-        assertEquals("오전 글 외 1개", new DayRecord("", store.tracks(day), List.of()).headline());
+        assertEquals(DiaryStore.Track.fileName(morning) + " 외 1개", new DayRecord("", store.tracks(day), List.of()).headline(), "GPX가 있으면 파일 이름");
 
         store.writeText(day, afternoon, "");
         store.removeTrack(morning);
@@ -235,7 +236,7 @@ class TrackingDiaryTest {
         Path b = store.addTrack(day, file, GpxAnalyzer.analyze(file));
         store.writeForm(day, b, first.with(DiaryForm.Field.DISTANCE, "1.5"));
         assertEquals(first, store.readForm(day, a));
-        assertEquals("먼저 적음 외 1개", new DayRecord("", store.tracks(day), List.of()).headline());
+        assertEquals("도구야_2026-11-11", DiaryStore.Track.fileName(Path.of("도구야_2026-11-11.GPX")));
 
         ShoeStore shoes = new ShoeStore(store.root());
         List<ShoeStore.Shoe> list = List.of(new ShoeStore.Shoe("아쿠", "2024-01-01", true, "창갈이"),
@@ -932,5 +933,34 @@ class TrackingDiaryTest {
         Files.writeString(file, "map=MAPSFORGE");
         assertEquals(MapSettings.DEFAULT, MapSettings.load(file));
         assertThrows(IOException.class, () -> OfflineMap.tags(Files.writeString(temp.resolve("bad.map"), "hello")));
+    }
+
+    @Test
+    void opensMapOnlyOnDoubleClick() {
+        List<String> calls = new ArrayList<>();
+        LocalDate walked = LocalDate.of(2026, 5, 13), empty = LocalDate.of(2026, 5, 14);
+        DayRecord record = new DayRecord("", List.of(), List.of(), List.of(new TrackPath.Place("백운대", 37, 127)), null);
+        CalendarPanel[] panel = new CalendarPanel[1];
+        panel[0] = new CalendarPanel(date -> {
+            calls.add(date.toString());
+            panel[0].show(date, Map.of(walked, record));
+        }, () -> calls.add("지도"), () -> calls.add("쓰기"));
+        panel[0].setSize(700, 632); // 2026년 5월은 6주라 칸이 100x100이다.
+        panel[0].show(empty, Map.of(walked, record));
+        press(panel[0], 350, 282, 1);
+        assertEquals(List.of("2026-05-13"), calls, "한 번 클릭하면 그날만 고른다");
+        press(panel[0], 350, 282, 2);
+        press(panel[0], 450, 282, 1);
+        press(panel[0], 450, 282, 2);
+        assertEquals(List.of("2026-05-13", "지도", "2026-05-14", "쓰기"), calls);
+        calls.clear();
+        press(panel[0], 50, 82, 1); // 4월 26일. 달력이 4월로 바뀌어도 두 번째 클릭이 다른 날짜를 고르지 않는다.
+        press(panel[0], 50, 82, 2);
+        assertEquals(List.of("2026-04-26", "쓰기"), calls);
+    }
+
+    private static void press(CalendarPanel panel, int x, int y, int count) {
+        var event = new java.awt.event.MouseEvent(panel, java.awt.event.MouseEvent.MOUSE_PRESSED, 0, 0, x, y, count, false);
+        for (var listener : panel.getMouseListeners()) listener.mousePressed(event);
     }
 }

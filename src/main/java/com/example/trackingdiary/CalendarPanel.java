@@ -30,9 +30,12 @@ final class CalendarPanel extends JComponent {
     private final Runnable onWrite;
     private LocalDate selected = LocalDate.now();
     private Map<LocalDate, DayRecord> records = Map.of();
+    /** 마지막으로 한 번 클릭한 날짜. */
+    private LocalDate pressed;
 
-    /** @param onOpenMap 선택한 날짜의 경로를 지도에서 열 때 부른다.
-     *  @param onWrite 날짜를 두 번 클릭해 일기를 쓰려 할 때 부른다. */
+    /** @param onSelect 날짜를 한 번 클릭했을 때 부른다.
+     *  @param onOpenMap 경로나 위치가 있는 날짜를 두 번 클릭했을 때 부른다.
+     *  @param onWrite 그런 것이 없는 날짜를 두 번 클릭했을 때 부른다. */
     CalendarPanel(Consumer<LocalDate> onSelect, Runnable onOpenMap, Runnable onWrite) {
         this.onSelect = onSelect;
         this.onWrite = onWrite;
@@ -46,11 +49,15 @@ final class CalendarPanel extends JComponent {
                 requestFocusInWindow();
                 LocalDate date = dateAt(e.getX(), e.getY());
                 if (date == null) return;
-                boolean route = onRoute(e);
-                onSelect.accept(date);
-                if (!date.equals(selected)) return;
-                if (route) onOpenMap.run();
-                else if (e.getClickCount() == 2) CalendarPanel.this.onWrite.run();
+                if (e.getClickCount() != 2) {
+                    onSelect.accept(date);
+                    pressed = date;
+                    return;
+                }
+                // 옆 달의 날짜를 누르면 첫 클릭에 달력이 바뀌므로, 두 번째 클릭은 자리가 아니라 처음 고른 날짜로 본다.
+                if (!selected.equals(pressed)) return;
+                if (hasMap(records.get(selected))) onOpenMap.run();
+                else CalendarPanel.this.onWrite.run();
             }
         });
         setToolTipText(""); // 툴팁 사용. 내용은 getToolTipText에서 정한다.
@@ -117,10 +124,13 @@ final class CalendarPanel extends JComponent {
         for (int i = 0; i < weeks() * 7; i++) {
             if (!routeArea(cell(i)).contains(e.getPoint())) continue;
             LocalDate date = firstCell().plusDays(i);
-            DayRecord record = date.getMonth() == selected.getMonth() ? records.get(date) : null;
-            return record != null && (!record.summaries().isEmpty() || showsPin(record));
+            return date.getMonth() == selected.getMonth() && hasMap(records.get(date));
         }
         return false;
+    }
+
+    private static boolean hasMap(DayRecord record) {
+        return record != null && (!record.summaries().isEmpty() || !record.places().isEmpty());
     }
 
     /** 경로도 사진도 없는 날에는 찍어 둔 위치를 핀으로 알린다. */
@@ -130,7 +140,7 @@ final class CalendarPanel extends JComponent {
 
     @Override
     public String getToolTipText(MouseEvent e) {
-        return onRoute(e) ? "클릭하면 지도에서 봅니다" : null;
+        return onRoute(e) ? "두 번 클릭하면 지도에서 봅니다" : null;
     }
 
     @Override

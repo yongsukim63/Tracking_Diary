@@ -76,10 +76,10 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
         return new DayRecord(text, tracks, photos, newPlaces, newRoute, form, notes, videos);
     }
 
-    /** 달력 칸에 보여 줄 제목. 일지가 여럿이면 첫 제목 뒤에 나머지 수를 붙인다. */
+    /** 달력 칸에 보여 줄 제목. GPX가 있으면 그 파일 이름이다. 일지가 여럿이면 첫 제목 뒤에 나머지 수를 붙인다. */
     String headline() {
         List<String> titles = new ArrayList<>();
-        for (DiaryStore.Track track : tracks) titles.add(headline(track.text(), track.form()));
+        for (DiaryStore.Track track : tracks) titles.add(track.fileName());
         titles.add(headline(text, form));
         for (DiaryStore.Track note : notes) titles.add(headline(note.text(), note.form()));
         titles.removeIf(String::isEmpty);

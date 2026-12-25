@@ -39,6 +39,15 @@ public final class DiaryStore {
         Track(Path file, TrackSummary summary, String text) {
             this(file, summary, text, DiaryForm.EMPTY);
         }
+
+        /** 화면에 보여 줄 파일 이름. .gpx는 뺀다. */
+        String fileName() {
+            return fileName(file);
+        }
+
+        static String fileName(Path file) {
+            return file.getFileName().toString().replaceFirst("(?i)\\.gpx$", "");
+        }
     }
 
     private static final Comparator<Track> BY_START = Comparator.comparing(
