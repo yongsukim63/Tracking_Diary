@@ -160,6 +160,30 @@ final class MapStyle {
         }
     }
 
+    /** 등산로 자료가 들어 있는 가장 넓은 배율. */
+    static final int TRAIL_ZOOM = 13;
+
+    /** 등산로와 임도를 어느 바탕지도에서나 눈에 띄게 그린다. 빨간 경로와 헷갈리지 않게 파란색을 쓴다. */
+    static void paintTrails(Graphics2D g, List<Layer> layers, int zoom) {
+        float width = (float) Math.min(4, 2.4 * scale(zoom));
+        for (boolean halo : new boolean[] {true, false}) { // 만나는 길의 테두리가 다른 길을 가리지 않게 한다.
+            if (halo) {
+                g.setColor(new Color(255, 255, 255, 215));
+                g.setStroke(round(width * 2));
+            } else {
+                dashed(g, new Color(0x1D4ED8), width, width * 3.2f, width * 1.4f);
+            }
+            for (Layer layer : layers) {
+                for (VectorTile.Feature f : layer.tile.layer("transportation")) {
+                    String kind = f.text("class");
+                    if (f.type() != VectorTile.LINE || !kind.equals("path") && !kind.equals("track")) continue;
+                    if (f.text("kind").equals("footway") && zoom < 14) continue; // 시내 보도로 뒤덮이지 않게 한다.
+                    g.draw(f.path().createTransformedShape(layer.toPixels));
+                }
+            }
+        }
+    }
+
     private static double scale(int zoom) {
         return Math.max(0.35, Math.pow(1.35, zoom - 14));
     }

@@ -1105,6 +1105,8 @@ class TrackingDiaryTest {
         assertEquals(chosen, MapSettings.load(file));
         MapSettings topo = new MapSettings(MapSource.OPENTOPOMAP, true, true);
         assertFalse(topo.showsContours() || topo.showsHillshade(), "이미 그려져 있어 겹치지 않는다");
+        assertTrue(MapSettings.load(temp.resolve("없음"), MapSettings.PLACES).trails(), "위치를 찍는 지도는 등산로를 강조한다");
+        assertFalse(MapSettings.DEFAULT.trails());
         MapSettings standard = new MapSettings(MapSource.OSM_STANDARD, false, false);
         standard.save(file);
         assertEquals(standard, MapSettings.load(file, MapSettings.PLACES));

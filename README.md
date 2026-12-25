@@ -67,7 +67,7 @@ java -jar target/tracking-diary-1.0.0.jar
 | [OpenStreetMap 표준](https://operations.osmfoundation.org/policies/tiles/) | BRouter 웹의 기본 지도. **지도에서 위치 찍기**와 **위치 보기·고치기**에서만 쓰며, 그 화면의 기본 지도. 그림으로 제공되어 글자 크기는 바뀌지 않음 |
 | [OpenTopoMap](https://opentopomap.org) | 등고선과 음영이 그려진 등산용 지형도. 그림으로 제공되어 글자 크기는 바뀌지 않음 |
 
-같은 메뉴에서 등고선과 음영기복(VersaTiles 제공)을 겹칠 수 있습니다. 그림으로 제공되는 OpenStreetMap 표준과 OpenTopoMap은 제외입니다. 위치를 찍는 화면에서 고른 지도는 기록을 보는 지도와 따로 기억합니다.
+같은 메뉴에서 등고선과 음영기복(VersaTiles 제공)을 겹칠 수 있습니다. 그림으로 제공되는 OpenStreetMap 표준과 OpenTopoMap은 제외입니다. 위치를 찍는 화면에서 고른 지도는 기록을 보는 지도와 따로 기억합니다. 이 화면은 어느 바탕지도에서나 등산로와 임도(VersaTiles 제공)를 파란 점선으로 강조하며, 같은 메뉴의 **등산로 강조**로 끕니다.
 
 ### Mapsforge 지도 (오프라인)
 

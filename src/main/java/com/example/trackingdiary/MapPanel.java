@@ -149,7 +149,7 @@ final class MapPanel extends JPanel {
         this.route = route;
         this.places = places;
         this.editor = editor;
-        if (placing.offline() == null) placing = new MapSettings(placing.base(), placing.contours(), placing.hillshade(), viewing.offline());
+        if (placing.offline() == null) placing = new MapSettings(placing.base(), placing.contours(), placing.hillshade(), viewing.offline(), placing.trails());
         use(editor == null ? viewing : placing);
         routing = false;
         updateHeader();
@@ -373,6 +373,10 @@ final class MapPanel extends JPanel {
         addItem(menu, new JMenuItem("Mapsforge 지도 파일(.map) 열기…"), this::chooseMapFile);
         if (settings.base() == MapSource.MAPSFORGE) addThemeMenus(menu, offline);
         menu.addSeparator();
+        if (editor != null) {
+            JMenuItem trails = new JCheckBoxMenuItem("등산로 강조 (산 하나가 보일 만큼 확대하면 나옴)", settings.trails());
+            addItem(menu, trails, () -> change(settings.withTrails(!settings.trails())));
+        }
         JMenuItem contours = new JCheckBoxMenuItem("등고선 겹치기", settings.showsContours());
         JMenuItem hillshade = new JCheckBoxMenuItem("음영기복 겹치기", settings.showsHillshade());
         contours.setEnabled(!settings.base().raster());
@@ -526,9 +530,10 @@ final class MapPanel extends JPanel {
         mapButton.setText("지도: " + settings.label() + " ▼");
         credits.removeAll();
         List<MapSource.Credit> all = new ArrayList<>(settings.base().credits);
+        if (settings.trails()) all.addAll(MapSource.VERSATILES.credits);
         if (settings.showsContours()) all.addAll(MapSource.CONTOURS.credits);
         if (settings.showsHillshade()) all.addAll(MapSource.HILLSHADE.credits);
-        for (MapSource.Credit credit : all) credits.add(link(credit));
+        for (MapSource.Credit credit : new java.util.LinkedHashSet<>(all)) credits.add(link(credit));
         credits.revalidate();
         credits.repaint();
     }

@@ -434,7 +434,7 @@ final class MapView extends JComponent {
         } else if (!failed.isEmpty()) {
             paintNotice(g, settings.base().label + " 지도를 불러오지 못했습니다. 인터넷 연결을 확인하거나 다른 지도를 골라 주세요.");
         } else if (overlayFailed) {
-            paintNotice(g, "등고선이나 음영기복 일부를 불러오지 못했습니다.");
+            paintNotice(g, "등산로나 등고선, 음영기복 일부를 불러오지 못했습니다.");
         } else if (placeEditor != null) {
             paintNotice(g, places.isEmpty() ? "다녀온 곳을 클릭하면 위치가 기록됩니다."
                     : "클릭해서 위치를 더 찍을 수 있습니다. 찍은 핀을 클릭하면 이름을 바꾸거나 삭제합니다.");
@@ -528,6 +528,37 @@ final class MapView extends JComponent {
     private record Rendered(BufferedImage image, boolean overlayFailed) {}
 
     private Rendered render(TileKey key, MapSettings chosen, double scale) throws Exception {
+        Rendered base = renderBase(key, chosen, scale);
+        if (!chosen.trails() || key.z() < MapStyle.TRAIL_ZOOM - 1) return base;
+        try {
+            return new Rendered(withTrails(base.image, key), base.overlayFailed);
+        } catch (IOException e) {
+            return new Rendered(base.image, true); // 등산로를 받지 못해도 바탕지도는 보여 준다.
+        }
+    }
+
+    /** 바탕지도 위에 등산로를 굵게 그린다. 자료가 있는 배율보다 한 단계 넓게 볼 때는 아래 배율의 타일 네 장을 쓴다. */
+    private BufferedImage withTrails(BufferedImage image, TileKey key) throws IOException, InterruptedException {
+        List<MapStyle.Layer> layers = new ArrayList<>();
+        if (key.z() >= MapStyle.TRAIL_ZOOM) {
+            layers.add(layer(MapSource.VERSATILES, key));
+        } else {
+            for (int i = 0; i < 4; i++) {
+                AffineTransform toPixels = AffineTransform.getTranslateInstance(i % 2 * TILE / 2.0, i / 2 * TILE / 2.0);
+                toPixels.scale(TILE / 2.0, TILE / 2.0);
+                layers.add(new MapStyle.Layer(source.load(MapSource.VERSATILES,
+                        new TileKey(key.z() + 1, key.x() * 2 + i % 2, key.y() * 2 + i / 2)), toPixels));
+            }
+        }
+        Graphics2D g = image.createGraphics();
+        Theme.smooth(g);
+        g.scale(image.getWidth() / (double) TILE, image.getHeight() / (double) TILE);
+        MapStyle.paintTrails(g, layers, key.z());
+        g.dispose();
+        return image;
+    }
+
+    private Rendered renderBase(TileKey key, MapSettings chosen, double scale) throws Exception {
         if (chosen.base() == MapSource.MAPSFORGE) {
             return new Rendered(offline(chosen.offline(), scale).render(key), false);
         }
