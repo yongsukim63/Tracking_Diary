@@ -17,7 +17,8 @@ import java.util.stream.Collectors;
 record DiaryForm(Map<Field, String> values) {
     enum Field {
         NAME("운동명"), PLACE("장소"), WEATHER("날씨"), START("시작"), END("종료"), TYPE("훈련종류"),
-        DISTANCE("거리(km)"), ASCENT("상승고도(m)"), DESCENT("하강고도(m)"), WEIGHT("체중(kg)"), HEART("심박수"), SHOES("신발"), FEATURE("특징"),
+        DISTANCE("거리(km)"), ASCENT("상승고도(m)"), DESCENT("하강고도(m)"),
+        HIGHEST("최고고도(m)"), LOWEST("최저고도(m)"), WEIGHT("체중(kg)"), HEART("심박수"), SHOES("신발"), FEATURE("특징"),
         CLUB("소속"), NOTICE("공지"), NOTICE_KIND("공지종류"),
         /** 직접 고친 점수. 계산한 점수를 그대로 쓰면 비워 둔다. */
         NOTICE_SCORE("공지점수"), HIKE_SCORE("산행점수"),
@@ -92,9 +93,11 @@ record DiaryForm(Map<Field, String> values) {
         return new DiaryForm(next);
     }
 
-    /** 거리, 상승고도, 하강고도, 체중, 심박수에 적힌 수. 적지 않았거나 수가 아니면 NaN. */
+    /** 거리, 고도, 체중, 심박수에 적힌 수. 적지 않았거나 수가 아니면 NaN. */
     double number(Field field) {
         String value = get(field).replace(",", "");
+        // 바닷가에서는 GPS 고도가 0보다 낮을 수 있다.
+        if ((field == Field.HIGHEST || field == Field.LOWEST) && value.matches("-\\d+(\\.\\d*)?")) return Double.parseDouble(value);
         return value.matches("\\d+(\\.\\d*)?|\\.\\d+") ? Double.parseDouble(value) : Double.NaN;
     }
 
@@ -116,7 +119,7 @@ record DiaryForm(Map<Field, String> values) {
         if (get(field).isEmpty()) return false;
         return switch (field) {
             case START, END -> time(field) == null;
-            case DISTANCE, ASCENT, DESCENT, WEIGHT, HEART -> Double.isNaN(number(field));
+            case DISTANCE, ASCENT, DESCENT, HIGHEST, LOWEST, WEIGHT, HEART -> Double.isNaN(number(field));
             case NOTICE_SCORE, HIKE_SCORE -> !get(field).matches(SCORE);
             default -> false;
         };

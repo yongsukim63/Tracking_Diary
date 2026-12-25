@@ -249,7 +249,7 @@ final class MapStyle {
         return result;
     }
 
-    private static String name(VectorTile.Feature f) {
+    static String name(VectorTile.Feature f) {
         String korean = f.text("name:ko");
         return (korean.isEmpty() ? f.text("name") : korean).replaceAll("\\s+", " ").strip();
     }

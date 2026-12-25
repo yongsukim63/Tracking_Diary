@@ -77,11 +77,13 @@ public final class DiaryWriter {
                 .with(DiaryForm.Field.END, DiaryForm.format(DiaryForm.Field.END, t.end().atZone(zone).toLocalTime()));
     }
 
-    /** GPX로 계산한 상승고도와 하강고도. 고도 정보가 없으면 빈 입력칸. */
+    /** GPX로 계산한 상승, 하강, 최고, 최저고도. 고도 정보가 없으면 빈 입력칸. */
     static DiaryForm climb(TrackSummary t) {
         if (t == null || t.maxEle() == null) return DiaryForm.EMPTY;
         return DiaryForm.EMPTY.with(DiaryForm.Field.ASCENT, Long.toString(Math.round(t.ascentM())))
-                .with(DiaryForm.Field.DESCENT, Long.toString(Math.round(t.descentM())));
+                .with(DiaryForm.Field.DESCENT, Long.toString(Math.round(t.descentM())))
+                .with(DiaryForm.Field.HIGHEST, Long.toString(Math.round(t.maxEle())))
+                .with(DiaryForm.Field.LOWEST, Long.toString(Math.round(t.minEle())));
     }
 
     /** 찍어 둔 위치와 그 위치를 이은 경로로 채울 수 있는 입력칸. */
@@ -108,6 +110,8 @@ public final class DiaryWriter {
                 if (Double.isNaN(up) || Double.isNaN(down)) yield text;
                 yield setLine(text, "▶ 오르내림 :", String.format(Locale.ROOT, "+%,dm -%,dm", Math.round(up), Math.round(down)));
             }
+            case HIGHEST -> value.isEmpty() ? text : setLine(text, "▶ 최고고도 :", height(form.number(field)));
+            case LOWEST -> value.isEmpty() ? text : setLine(text, "▶ 최소고도 :", height(form.number(field)));
             case START, END -> {
                 LocalTime start = form.time(DiaryForm.Field.START), end = form.time(DiaryForm.Field.END);
                 if (start == null || end == null) yield text;
@@ -116,6 +120,10 @@ public final class DiaryWriter {
             }
             default -> text;
         };
+    }
+
+    private static String height(double meters) {
+        return String.format(Locale.ROOT, "%,dm", Math.round(meters));
     }
 
     /** 산행기 양식의 산행일을 바꾼다. 그 줄이 없으면 그대로 둔다. */

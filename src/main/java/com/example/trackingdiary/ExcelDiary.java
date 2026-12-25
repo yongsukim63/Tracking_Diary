@@ -45,11 +45,11 @@ final class ExcelDiary {
 
     private static final List<String> HEADERS = List.of("날짜", "운동명", "장소", "날씨", "시작(시:분)", "종료(시:분:초)",
             "훈련종류", "거리(km)", "체중(kg)", "심박수", "훈련내용", "소속", "공지", "공지종류", "특징", "신발", "특이사항", "상승고도(m)", "하강고도(m)",
-            "고친 공지점수", "고친 산행점수"); // 다른 엑셀의 쌓인 점수 열과 헷갈리지 않게 이름을 달리한다.
-    private static final int[] WIDTHS = {12, 38, 26, 9, 11, 14, 10, 9, 9, 8, 50, 9, 9, 10, 9, 26, 40, 12, 12, 14, 14};
+            "고친 공지점수", "고친 산행점수", "최고고도(m)", "최저고도(m)"); // 다른 엑셀의 쌓인 점수 열과 헷갈리지 않게 이름을 달리한다.
+    private static final int[] WIDTHS = {12, 38, 26, 9, 11, 14, 10, 9, 9, 8, 50, 9, 9, 10, 9, 26, 40, 12, 12, 14, 14, 12, 12};
     private static final Pattern DATE = Pattern.compile("(\\d{4})\\s*[-./년]\\s*(\\d{1,2})\\s*[-./월]\\s*(\\d{1,2}).*");
     private static final Pattern SHOES = Pattern.compile("(?m)^▶\\s*신\\s*발\\s*:(.*)$");
-    private static final List<Field> NUMBERS = List.of(Field.DISTANCE, Field.ASCENT, Field.DESCENT, Field.WEIGHT, Field.HEART,
+    private static final List<Field> NUMBERS = List.of(Field.DISTANCE, Field.ASCENT, Field.DESCENT, Field.HIGHEST, Field.LOWEST, Field.WEIGHT, Field.HEART,
             Field.NOTICE_SCORE, Field.HIKE_SCORE);
     private static final int DAY_SECONDS = 86_400;
 
@@ -94,6 +94,8 @@ final class ExcelDiary {
         cells.add(cell(f, Field.DESCENT));
         cells.add(cell(f, Field.NOTICE_SCORE));
         cells.add(cell(f, Field.HIKE_SCORE));
+        cells.add(cell(f, Field.HIGHEST));
+        cells.add(cell(f, Field.LOWEST));
         return cells;
     }
 
@@ -262,6 +264,8 @@ final class ExcelDiary {
                 case "거리" -> form = form.with(Field.DISTANCE, word(cell));
                 case "상승고도" -> form = form.with(Field.ASCENT, word(cell));
                 case "하강고도" -> form = form.with(Field.DESCENT, word(cell));
+                case "최고고도" -> form = form.with(Field.HIGHEST, word(cell));
+                case "최저고도" -> form = form.with(Field.LOWEST, word(cell));
                 case "고친공지점수" -> form = form.with(Field.NOTICE_SCORE, word(cell));
                 case "고친산행점수" -> form = form.with(Field.HIKE_SCORE, word(cell));
                 case "체중" -> form = form.with(Field.WEIGHT, word(cell));

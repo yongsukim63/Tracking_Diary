@@ -36,7 +36,10 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.KeyStroke;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import org.mapsforge.core.model.Tag;
 
@@ -58,7 +61,12 @@ final class MapPanel extends JPanel {
     }
 
     private final MapView map;
-    private final ProfilePanel profile = new ProfilePanel(this::highlight);
+    private final ProfilePanel profile = new ProfilePanel(this::highlight, this::keepGraph);
+    private GraphSettings graph;
+    private final Path graphFile;
+    private final JButton graphButton;
+    /** 그래프로 그릴 경로를 보고 있는지. */
+    private boolean graphable;
     private final Path settingsFile;
     private final JButton mapButton;
     private final JPanel credits = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
@@ -79,6 +87,11 @@ final class MapPanel extends JPanel {
     private TrackPath route;
     private final JButton routeButton;
     private boolean routing;
+    /** 방금 찍은 위치의 이름을 묻고 있는지. */
+    private boolean naming;
+    /** 찍은 곳에서 이름을 찾을 거리(m)와, 이름을 기다릴 시간. */
+    private static final double MIN_NAME_RANGE_M = 60, MAX_NAME_RANGE_M = 300;
+    private static final int NAME_WAIT_MS = 3000;
     private final TileSource tiles;
 
     private final MeView me;
@@ -90,6 +103,9 @@ final class MapPanel extends JPanel {
         this.me = me;
         settingsFile = folder.resolve("map.properties");
         placesFile = folder.resolve("map-places.properties");
+        graphFile = folder.resolve("map-graph.properties");
+        graph = GraphSettings.load(graphFile);
+        profile.setSettings(graph);
         settings = viewing = MapSettings.load(settingsFile);
         placing = MapSettings.load(placesFile, MapSettings.PLACES);
         tiles = new TileSource(folder.resolve("map-cache"));
@@ -98,6 +114,8 @@ final class MapPanel extends JPanel {
         mapButton.addActionListener(e -> showMenu(mapButton));
         routeButton = button("", "찍은 위치를 순서대로 길을 따라 잇습니다. 좌표가 BRouter 서버(brouter.de)로 전송됩니다", () -> {});
         routeButton.addActionListener(e -> showRouteMenu());
+        graphButton = button("그래프 ▼", "고도와 속도 그래프를 끄거나 켜고 높이를 바꿉니다", () -> {});
+        graphButton.addActionListener(e -> showGraphMenu());
         title.putClientProperty("html.disable", true);
         title.setFont(Theme.font(Font.BOLD, 15));
         title.setForeground(Theme.TEXT);
@@ -111,6 +129,7 @@ final class MapPanel extends JPanel {
         right.setOpaque(false);
         right.add(routeButton);
         right.add(mapButton);
+        right.add(graphButton);
         right.add(button("전체 경로", "경로 전체가 보이게 맞추기", map::fit));
         right.add(button("+", "확대", () -> map.zoomBy(1)));
         right.add(button("-", "축소", () -> map.zoomBy(-1)));
@@ -154,7 +173,7 @@ final class MapPanel extends JPanel {
         routing = false;
         updateHeader();
         List<TrackPath> all = allTracks();
-        profile.setVisible(all.stream().anyMatch(t -> t.name() == null)); // 여러 날의 경로는 한 그래프로 잇지 않는다.
+        showGraph(all.stream().anyMatch(t -> t.name() == null)); // 여러 날의 경로는 한 그래프로 잇지 않는다.
         validate(); // 그래프가 차지할 자리를 정한 다음 지도 배율을 맞춘다.
         map.setPhotos(photos);
         map.setPlaces(places, editor == null ? null : new MapView.PlaceEditor() {
@@ -170,6 +189,8 @@ final class MapPanel extends JPanel {
         });
         map.setTracks(all);
         profile.setTracks(all);
+        showPlaceNames();
+        highlightStart(all);
         map.requestFocusInWindow();
     }
 
@@ -211,8 +232,53 @@ final class MapPanel extends JPanel {
         List<TrackPath> all = allTracks();
         map.replaceTracks(all);
         profile.setTracks(all);
-        profile.setVisible(!all.isEmpty());
+        showPlaceNames();
+        highlightStart(all);
+        showGraph(!all.isEmpty());
         revalidate();
+    }
+
+    private void showGraph(boolean possible) {
+        graphable = possible;
+        profile.setVisible(graphable && graph.visible());
+        graphButton.setVisible(graphable);
+    }
+
+    private void showGraphMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        addItem(menu, new JCheckBoxMenuItem("고도 그래프", graph.elevation()), () -> changeGraph(graph.withElevation(!graph.elevation())));
+        addItem(menu, new JCheckBoxMenuItem("속도 그래프", graph.speed()), () -> changeGraph(graph.withSpeed(!graph.speed())));
+        menu.addSeparator();
+        JMenuItem higher = new JMenuItem("높이기"), lower = new JMenuItem("낮추기"), reset = new JMenuItem("처음 높이로");
+        higher.setEnabled(graph.visible() && graph.scale() < GraphSettings.MAX);
+        lower.setEnabled(graph.visible() && graph.scale() > GraphSettings.MIN);
+        reset.setEnabled(graph.visible() && graph.scale() != 1);
+        addItem(menu, higher, () -> resizeGraph(60));
+        addItem(menu, lower, () -> resizeGraph(-60));
+        addItem(menu, reset, () -> changeGraph(graph.withScale(1)));
+        menu.show(graphButton, graphButton.getWidth() - menu.getPreferredSize().width, graphButton.getHeight() + 2);
+    }
+
+    private void resizeGraph(int by) {
+        profile.resizeTo(profile.getHeight() + by);
+        keepGraph(profile.settings());
+    }
+
+    private void changeGraph(GraphSettings next) {
+        profile.setSettings(next);
+        keepGraph(next);
+        showGraph(graphable);
+        revalidate();
+    }
+
+    /** 바꾼 그래프 모양을 다음에도 쓰게 저장한다. */
+    private void keepGraph(GraphSettings next) {
+        graph = next;
+        try {
+            graph.save(graphFile);
+        } catch (IOException e) {
+            // 저장하지 못해도 이번에는 바꾼 대로 본다.
+        }
     }
 
     private void showRouteMenu() {
@@ -234,7 +300,7 @@ final class MapPanel extends JPanel {
         new SwingWorker<String, Void>() {
             @Override
             protected String doInBackground() throws Exception {
-                return Router.request(points, way, asked.date());
+                return Landmarks.add(Router.request(points, way, asked.date()), points, tiles);
             }
 
             @Override
@@ -279,7 +345,53 @@ final class MapPanel extends JPanel {
     }
 
     private void addPlace(double lat, double lon) {
-        String name = askName("이 위치의 이름을 적어 주세요.", "");
+        if (naming) return;
+        naming = true;
+        Editor asked = editor;
+        // 넓게 보고 찍으면 어긋나기 쉬워 조금 더 멀리까지 찾는다.
+        double range = Math.min(MAX_NAME_RANGE_M, Math.max(MIN_NAME_RANGE_M, map.meters(14, lat)));
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return Landmarks.nearby(lat, lon, range, tiles);
+            }
+
+            @Override
+            protected void done() {
+                finish(this);
+            }
+
+            /** 지도 자료가 늦으면 이름 없이 묻는다. */
+            private final Timer limit = new Timer(NAME_WAIT_MS, e -> finish(null));
+            private boolean finished;
+
+            {
+                limit.setRepeats(false);
+                limit.start();
+            }
+
+            private void finish(SwingWorker<String, Void> found) {
+                if (finished) return;
+                finished = true;
+                limit.stop();
+                String name = "";
+                try {
+                    if (found != null) name = found.get();
+                } catch (InterruptedException | ExecutionException e) {
+                    // 인터넷이 안 되면 직접 적는다.
+                }
+                try {
+                    if (editor == asked && isShowing()) namePlace(lat, lon, name);
+                } finally {
+                    naming = false;
+                }
+            }
+        }.execute();
+    }
+
+    private void namePlace(double lat, double lon, String near) {
+        String name = askName(near.isEmpty() ? "이 위치의 이름을 적어 주세요."
+                : "근처에 있는 곳의 이름입니다. 맞으면 Enter를 누르고, 다르면 고쳐 적어 주세요.", near);
         if (name == null) return;
         List<TrackPath.Place> next = new ArrayList<>(places);
         next.add(new TrackPath.Place(name.isEmpty() ? "위치 " + (places.size() + 1) : name, lat, lon));
@@ -306,8 +418,18 @@ final class MapPanel extends JPanel {
 
     /** 앞뒤 빈칸을 뺀 이름. 취소하면 null. */
     private String askName(String message, String current) {
-        Object name = JOptionPane.showInputDialog(this, message, "위치", JOptionPane.PLAIN_MESSAGE, null, null, current);
-        return name == null ? null : name.toString().strip();
+        JTextField input = new JTextField(current, 24);
+        input.setFont(Theme.font(Font.PLAIN, 13));
+        // 창이 뜨면 바로 적을 수 있게 하고, 채워 둔 이름은 골라 두어 적으면 바뀌게 한다.
+        input.addHierarchyListener(e -> {
+            if (input.isShowing()) SwingUtilities.invokeLater(() -> {
+                input.requestFocusInWindow();
+                input.selectAll();
+            });
+        });
+        int answer = JOptionPane.showConfirmDialog(this, new Object[] {message, input}, "위치",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        return answer == JOptionPane.OK_OPTION ? input.getText().strip() : null;
     }
 
     private void changePlaces(List<TrackPath.Place> next) {
@@ -316,6 +438,7 @@ final class MapPanel extends JPanel {
         boolean moved = !coordinates(saved).equals(coordinates(places));
         places = saved;
         map.updatePlaces(saved);
+        showPlaceNames();
         if (moved && route != null) showRoute(null);
         else updateHeader();
     }
@@ -328,8 +451,19 @@ final class MapPanel extends JPanel {
         map.removePhoto(file);
     }
 
-    /** 지도와 그래프에 같은 지점을 표시한다. */
+    /** 찍은 위치의 이름을 고도 그래프에도 적는다. */
+    private void showPlaceNames() {
+        profile.setPlaces(places, route == null ? -1 : tracks.size());
+    }
+
+    /** 처음에는 커서를 출발점에 둔다. */
+    private void highlightStart(List<TrackPath> all) {
+        all.stream().flatMap(t -> t.profile().samples().stream()).findFirst().ifPresent(this::highlight);
+    }
+
+    /** 지도와 그래프에 같은 지점을 표시한다. 마우스가 벗어나도 마지막 지점에 커서를 남긴다. */
     private void highlight(Profile.Sample sample) {
+        if (sample == null) return;
         map.highlight(sample);
         profile.highlight(sample);
     }

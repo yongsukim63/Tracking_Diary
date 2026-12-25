@@ -253,6 +253,11 @@ final class MapView extends JComponent {
         repaint();
     }
 
+    /** 화면에서 이만큼 떨어진 곳까지의 실제 거리(m). */
+    double meters(int pixels, double lat) {
+        return pixels / (double) worldSize() * 40_075_017 * Math.cos(Math.toRadians(lat));
+    }
+
     private void addPlaceAt(Point mouse) {
         double x = centerX + (mouse.x - getWidth() / 2.0) / worldSize();
         double y = centerY + (mouse.y - getHeight() / 2.0) / worldSize();

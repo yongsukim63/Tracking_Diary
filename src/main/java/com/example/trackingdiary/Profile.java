@@ -23,6 +23,30 @@ public record Profile(List<Sample> samples, List<Mark> marks) {
     /** 웨이포인트를 지나간 곳. */
     public record Mark(String name, Sample at) {}
 
+    /** 오르막과 내리막을 따로 더한 높이. 일지의 상승고도, 하강고도와 같은 방법으로 센다. */
+    static final class Climb {
+        /** GPS 고도 오차가 누적 상승에 쌓이지 않도록, 이보다 작은 변화는 무시한다. */
+        private static final double NOISE_M = 5;
+        double ascent, descent;
+        private double reference = Double.NaN;
+
+        /** 기록이 끊긴 곳. 그 사이의 높이 차이는 세지 않는다. */
+        void restart() {
+            reference = Double.NaN;
+        }
+
+        void add(double ele) {
+            if (Double.isNaN(reference)) {
+                reference = ele;
+            } else if (Math.abs(ele - reference) >= NOISE_M) {
+                double change = ele - reference;
+                if (change > 0) ascent += change;
+                else descent -= change;
+                reference = ele;
+            }
+        }
+    }
+
     double meters() {
         return samples.isEmpty() ? 0 : samples.get(samples.size() - 1).meters();
     }

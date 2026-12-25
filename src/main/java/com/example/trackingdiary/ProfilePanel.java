@@ -2,6 +2,7 @@ package com.example.trackingdiary;
 
 import java.awt.BasicStroke;
 import java.awt.Color;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.FontMetrics;
@@ -32,34 +33,67 @@ final class ProfilePanel extends JComponent {
     private record Named(String name, Spot spot) {}
 
     private static final int LEFT = 52, RIGHT = 24;
-    private static final int ELEVATION_TOP = 32, ELEVATION_HEIGHT = 92;
-    private static final int SPEED_TOP = ELEVATION_TOP + ELEVATION_HEIGHT + 34, SPEED_HEIGHT = 62;
-    private static final int BOTTOM = SPEED_TOP + SPEED_HEIGHT;
+    private static final int TOP = 32, GAP = 34, AXIS = 26;
+    /** 처음 높이. 그래프를 높이거나 낮추면 이 비율대로 나눈다. */
+    private static final int ELEVATION_HEIGHT = 92, SPEED_HEIGHT = 62;
+    /** 위쪽 끝에서 이만큼은 끌어서 높이를 바꾸는 자리다. */
+    private static final int HANDLE = 8;
+    /** 그래프를 아무리 높여도 남겨 두는 지도와 단추의 높이. */
+    private static final int KEEP = 220;
     /** 평지의 작은 GPS 오차가 산처럼 보이지 않도록 고도 축은 적어도 이만큼을 담는다. */
     private static final double MIN_ELEVATION_SPAN = 50;
     private static final int NAME_RANGE = 6;
+    /** 경로에서 이보다 멀리 찍은 위치는 지나가지 않은 곳으로 본다. 이은 경로는 길이 없는 곳에서 조금 더 떨어질 수 있다. */
+    private static final double PLACE_RANGE_M = 200, ROUTE_RANGE_M = 500;
+    /** 같은 곳을 두 번 지날 때, 이만큼 더 멀어도 먼저 지나간 때를 고른다. */
+    private static final double SAME_PLACE_M = 20;
+    /** 고도 요약은 "고도 (m)" 제목보다 오른쪽에 적는다. */
+    private static final int SUMMARY_LEFT = 90;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final Consumer<Profile.Sample> onHover;
+    private GraphSettings settings = GraphSettings.DEFAULT;
     private final List<Spot> spots = new ArrayList<>();
-    private final List<Named> places = new ArrayList<>();
+    /** GPX에 든 지점과 지도에서 직접 찍은 위치. */
+    private final List<Named> places = new ArrayList<>(), placed = new ArrayList<>();
     private double totalMeters;
+    /** 고도 그래프 위에 적는 상승, 하강, 최대, 최소 고도. 고도 정보가 없으면 빈 글. */
+    private String summary = "";
     private Spot highlighted;
 
-    /** @param onHover 마우스가 가리키는 지점. 그래프를 벗어나면 null */
-    ProfilePanel(Consumer<Profile.Sample> onHover) {
+    /** @param onHover  마우스가 가리키는 지점. 그래프를 벗어나면 null
+     *  @param onResize 위쪽 끝을 끌어 높이를 다 바꾸었을 때 부른다. */
+    ProfilePanel(Consumer<Profile.Sample> onHover, Consumer<GraphSettings> onResize) {
         this.onHover = onHover;
-        setPreferredSize(new Dimension(0, BOTTOM + 26));
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.LINE));
         MouseAdapter mouse = new MouseAdapter() {
+            private int fromY, fromHeight;
+            private boolean resizing;
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                resizing = e.getButton() == MouseEvent.BUTTON1 && e.getY() < HANDLE;
+                fromY = e.getYOnScreen();
+                fromHeight = getHeight();
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (resizing) onResize.accept(settings);
+                resizing = false;
+            }
+
             @Override
             public void mouseMoved(MouseEvent e) {
-                onHover.accept(sampleAt(e.getX()));
+                boolean handle = e.getY() < HANDLE;
+                setCursor(Cursor.getPredefinedCursor(handle ? Cursor.N_RESIZE_CURSOR : Cursor.DEFAULT_CURSOR));
+                onHover.accept(handle ? null : sampleAt(e.getX()));
             }
 
             @Override
             public void mouseDragged(MouseEvent e) {
-                mouseMoved(e);
+                if (resizing) resizeTo(fromHeight + fromY - e.getYOnScreen());
+                else onHover.accept(sampleAt(e.getX()));
             }
 
             @Override
@@ -71,9 +105,46 @@ final class ProfilePanel extends JComponent {
         addMouseMotionListener(mouse);
     }
 
+    void setSettings(GraphSettings next) {
+        settings = next;
+        revalidate();
+        repaint();
+    }
+
+    GraphSettings settings() {
+        return settings;
+    }
+
+    /** 전체 높이가 이만큼 되게 그래프를 높이거나 낮춘다. */
+    void resizeTo(int height) {
+        setSettings(settings.withScale((Math.min(height, highest()) - fixedHeight()) / (double) plotHeight()));
+    }
+
+    /** 고도와 속도 그래프의 처음 높이를 더한 것. */
+    private int plotHeight() {
+        return Math.max(1, (settings.elevation() ? ELEVATION_HEIGHT : 0) + (settings.speed() ? SPEED_HEIGHT : 0));
+    }
+
+    /** 제목과 눈금처럼 늘거나 줄지 않는 높이. */
+    private int fixedHeight() {
+        return TOP + AXIS + (settings.elevation() && settings.speed() ? GAP : 0);
+    }
+
+    /** 지도가 가려지지 않는 가장 큰 높이. */
+    private int highest() {
+        int room = getParent() == null ? 0 : getParent().getHeight();
+        return room == 0 ? Integer.MAX_VALUE : Math.max(fixedHeight() + (int) (plotHeight() * GraphSettings.MIN), room - KEEP);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+        return new Dimension(0, Math.min(highest(), fixedHeight() + (int) Math.round(plotHeight() * settings.scale())));
+    }
+
     void setTracks(List<TrackPath> tracks) {
         spots.clear();
         places.clear();
+        placed.clear();
         highlighted = null;
         totalMeters = 0;
         for (int i = 0; i < tracks.size(); i++) {
@@ -84,7 +155,73 @@ final class ProfilePanel extends JComponent {
             }
             totalMeters += profile.meters();
         }
+        summary = summarize();
         repaint();
+    }
+
+    /** 직접 찍은 위치의 이름을 가까이 지나간 곳에 적는다.
+     *  @param route 위치를 차례로 이은 경로가 몇 번째인지. 이은 경로가 없으면 -1 */
+    void setPlaces(List<TrackPath.Place> list, int route) {
+        placed.clear();
+        int from = 0;
+        for (TrackPath.Place p : list) {
+            int best = -1;
+            double nearest = route < 0 ? PLACE_RANGE_M : ROUTE_RANGE_M;
+            for (int i = from; i < spots.size(); i++) {
+                double d = distance(p, spots.get(i).sample);
+                if (route >= 0 && spots.get(i).track != route || d > nearest) continue;
+                nearest = d;
+                best = i;
+            }
+            if (best < 0) continue;
+            if (route >= 0) { // 찍은 차례대로 지나가므로, 앞의 위치보다 뒤에서 처음 지나간 때를 고른다.
+                for (int i = from; i < best; i++) {
+                    if (spots.get(i).track != route || distance(p, spots.get(i).sample) > nearest + SAME_PLACE_M) continue;
+                    best = i;
+                    break;
+                }
+                from = best + 1;
+            }
+            String name = p.name();
+            if (places.stream().noneMatch(n -> n.name.equals(name))) placed.add(new Named(name, spots.get(best)));
+        }
+        repaint();
+    }
+
+    private static double distance(TrackPath.Place p, Profile.Sample s) {
+        double y = Math.toRadians(s.lat() - p.lat()), x = Math.toRadians(s.lon() - p.lon()) * Math.cos(Math.toRadians(p.lat()));
+        return Math.hypot(x, y) * 6_371_009;
+    }
+
+    /** 그래프에 적을 지점. */
+    private List<Named> names() {
+        List<Named> all = new ArrayList<>(places);
+        all.addAll(placed);
+        return all;
+    }
+
+    /** 그래프에 적을 지점의 이름과 거리(km). */
+    List<String> marks() {
+        return names().stream().map(n -> String.format("%s %.1f", n.name, n.spot.meters / 1000)).toList();
+    }
+
+    private String summarize() {
+        Profile.Climb climb = new Profile.Climb();
+        double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
+        for (Spot s : spots) {
+            if (s.sample.segmentStart()) climb.restart();
+            double ele = s.sample.ele();
+            if (Double.isNaN(ele)) continue;
+            climb.add(ele);
+            low = Math.min(low, ele);
+            high = Math.max(high, ele);
+        }
+        return low > high ? "" : String.format("상승 %,d m    하강 %,d m    최대 %,d m    최소 %,d m",
+                Math.round(climb.ascent), Math.round(climb.descent), Math.round(high), Math.round(low));
+    }
+
+    String summary() {
+        return summary;
     }
 
     void highlight(Profile.Sample sample) {
@@ -112,7 +249,12 @@ final class ProfilePanel extends JComponent {
         Theme.smooth(g);
         g.setColor(Theme.BACKGROUND);
         g.fillRect(0, 0, getWidth(), getHeight());
-        paintDistanceAxis(g);
+        g.setColor(Theme.FAINT);
+        g.fillRoundRect(getWidth() / 2 - 18, 3, 36, 3, 3, 3); // 끌어서 높이를 바꾸는 손잡이
+        int plots = getHeight() - fixedHeight(), bottom = getHeight() - AXIS;
+        int elevationHeight = !settings.elevation() ? 0 : settings.speed() ? plots * ELEVATION_HEIGHT / plotHeight() : plots;
+        int speedHeight = plots - elevationHeight, speedTop = bottom - speedHeight;
+        paintDistanceAxis(g, bottom);
 
         double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY, fastest = 0;
         for (Spot s : spots) {
@@ -122,32 +264,38 @@ final class ProfilePanel extends JComponent {
             }
             if (!Double.isNaN(s.sample.kmh())) fastest = Math.max(fastest, s.sample.kmh());
         }
-        boolean hasElevation = low <= high;
+        boolean hasElevation = low <= high, hasSpeed = spots.stream().anyMatch(s -> !Double.isNaN(s.sample.kmh()));
         if (high - low < MIN_ELEVATION_SPAN) {
             low = (low + high - MIN_ELEVATION_SPAN) / 2;
             high = low + MIN_ELEVATION_SPAN;
         }
-        Plot elevation = new Plot(ELEVATION_TOP, ELEVATION_HEIGHT, low, high, Profile.Sample::ele);
-        Plot speed = new Plot(SPEED_TOP, SPEED_HEIGHT, 0, Math.max(1, fastest), Profile.Sample::kmh);
-        title(g, "고도 (m)", ELEVATION_TOP);
-        title(g, "속도 (km/h)", SPEED_TOP);
-        if (hasElevation) elevation.paint(g);
-        else empty(g, "고도 정보가 없는 기록입니다.", ELEVATION_TOP, ELEVATION_HEIGHT);
-        if (spots.stream().anyMatch(s -> !Double.isNaN(s.sample.kmh()))) speed.paint(g);
-        else empty(g, "시간 정보가 없어 속도를 알 수 없습니다.", SPEED_TOP, SPEED_HEIGHT);
-        if (hasElevation) paintPlaces(g, elevation);
+        Plot elevation = settings.elevation() ? new Plot(TOP, elevationHeight, low, high, Profile.Sample::ele) : null;
+        Plot speed = settings.speed() ? new Plot(speedTop, speedHeight, 0, Math.max(1, fastest), Profile.Sample::kmh) : null;
+        if (elevation != null) {
+            title(g, "고도 (m)", TOP);
+            if (hasElevation) elevation.paint(g);
+            else empty(g, "고도 정보가 없는 기록입니다.", TOP, elevationHeight);
+        }
+        if (speed != null) {
+            title(g, "속도 (km/h)", speedTop);
+            if (hasSpeed) speed.paint(g);
+            else empty(g, "시간 정보가 없어 속도를 알 수 없습니다.", speedTop, speedHeight);
+        }
+        if (elevation != null && hasElevation) paintPlaces(g, elevation);
 
         if (highlighted != null) {
             double x = x(highlighted.meters);
             g.setColor(Theme.MUTED);
             g.setStroke(new BasicStroke(1));
-            g.draw(new Line2D.Double(x, ELEVATION_TOP, x, BOTTOM));
-            elevation.dot(g, highlighted, 5, MapView.trackColor(highlighted.track));
-            speed.dot(g, highlighted, 5, MapView.trackColor(highlighted.track));
-            paintValue(g, elevation, "%,.0f m");
-            paintValue(g, speed, "%.1f km/h");
+            g.draw(new Line2D.Double(x, TOP, x, bottom));
+            for (Plot plot : new Plot[] {elevation, speed}) {
+                if (plot != null) plot.dot(g, highlighted, 5, MapView.trackColor(highlighted.track));
+            }
+            if (elevation != null) paintValue(g, elevation, "%,.0f m");
+            if (speed != null) paintValue(g, speed, "%.1f km/h");
         }
-        paintReadout(g);
+        String shown = settings.elevation() ? summary : ""; // 고도 그래프를 끄면 요약도 적지 않는다.
+        paintSummary(g, shown, paintReadout(g));
         g.dispose();
     }
 
@@ -176,36 +324,45 @@ final class ProfilePanel extends JComponent {
         g.drawString(text, (getWidth() - g.getFontMetrics().stringWidth(text)) / 2, top + height / 2 + 4);
     }
 
-    /** 가리키는 지점의 값을 오른쪽 위에 적는다. */
-    private void paintReadout(Graphics2D g) {
-        String text = "그래프나 지도의 경로에 마우스를 올리면 그 지점의 값이 나옵니다.";
-        if (highlighted != null) {
-            Profile.Sample s = highlighted.sample;
-            List<String> parts = new ArrayList<>();
-            double x = x(highlighted.meters), nearest = NAME_RANGE + 1;
-            String place = null;
-            for (Named p : places) {
-                double gap = Math.abs(x(p.spot.meters) - x);
-                if (gap >= nearest) continue;
-                nearest = gap;
-                place = p.name;
-            }
-            if (place != null) parts.add(place);
-            parts.add(String.format("%.2f km", highlighted.meters / 1000));
-            if (s.time() != null) {
-                // PC와 시차가 있는 곳이면 어느 나라 시각인지 함께 적는다.
-                boolean same = s.time().getOffset().equals(ZoneId.systemDefault().getRules().getOffset(s.time().toInstant()));
-                parts.add(TIME.format(s.time())
-                        + (same ? "" : " (" + s.time().getZone().getDisplayName(TextStyle.FULL, Locale.KOREAN) + ")"));
-            }
-            text = String.join("   ", parts);
-        }
-        g.setFont(Theme.font(highlighted == null ? Font.PLAIN : Font.BOLD, 12));
-        g.setColor(highlighted == null ? Theme.MUTED : Theme.TEXT);
-        g.drawString(text, getWidth() - RIGHT - g.getFontMetrics().stringWidth(text), ELEVATION_TOP - 11);
+    /** 상승, 하강, 최대, 최소 고도를 가운데 위에 적는다. 오른쪽 글과 겹치면 왼쪽으로 옮긴다. */
+    private void paintSummary(Graphics2D g, String summary, int right) {
+        g.setFont(Theme.font(Font.BOLD, 12));
+        g.setColor(Theme.TEXT);
+        int width = g.getFontMetrics().stringWidth(summary);
+        g.drawString(summary, Math.max(SUMMARY_LEFT, Math.min((getWidth() - width) / 2, right - 20 - width)), TOP - 11);
     }
 
-    private void paintDistanceAxis(Graphics2D g) {
+    /** 커서가 있는 지점의 값을 오른쪽 위에 적는다.
+     *  @return 적은 글의 왼쪽 끝 */
+    private int paintReadout(Graphics2D g) {
+        if (highlighted == null) return getWidth() - RIGHT;
+        Profile.Sample s = highlighted.sample;
+        List<String> parts = new ArrayList<>();
+        double at = x(highlighted.meters), nearest = NAME_RANGE + 1;
+        String place = null;
+        for (Named p : names()) {
+            double gap = Math.abs(x(p.spot.meters) - at);
+            if (gap >= nearest) continue;
+            nearest = gap;
+            place = p.name;
+        }
+        if (place != null) parts.add(place);
+        parts.add(String.format("%.2f km", highlighted.meters / 1000));
+        if (s.time() != null) {
+            // PC와 시차가 있는 곳이면 어느 나라 시각인지 함께 적는다.
+            boolean same = s.time().getOffset().equals(ZoneId.systemDefault().getRules().getOffset(s.time().toInstant()));
+            parts.add(TIME.format(s.time())
+                    + (same ? "" : " (" + s.time().getZone().getDisplayName(TextStyle.FULL, Locale.KOREAN) + ")"));
+        }
+        String text = String.join("   ", parts);
+        g.setFont(Theme.font(Font.BOLD, 12));
+        g.setColor(Theme.TEXT);
+        int x = getWidth() - RIGHT - g.getFontMetrics().stringWidth(text);
+        g.drawString(text, x, TOP - 11);
+        return x;
+    }
+
+    private void paintDistanceAxis(Graphics2D g, int bottom) {
         g.setFont(Theme.font(Font.PLAIN, 11));
         g.setColor(Theme.MUTED);
         FontMetrics m = g.getFontMetrics();
@@ -214,17 +371,18 @@ final class ProfilePanel extends JComponent {
         double step = niceStep(km / Math.max(1, (getWidth() - LEFT - RIGHT) / 90.0));
         for (int i = 0; i * step <= km + 1e-9; i++) {
             String text = number(i * step, step) + (i == 0 ? "" : " km");
-            g.drawString(text, (float) (x(i * step * 1000) - m.stringWidth(text) / 2.0), BOTTOM + 17);
+            g.drawString(text, (float) (x(i * step * 1000) - m.stringWidth(text) / 2.0), bottom + 17);
         }
     }
 
     /** 웨이포인트를 고도선 위에 찍고, 겹치지 않는 이름만 적는다. */
     private void paintPlaces(Graphics2D g, Plot elevation) {
         List<Rectangle> occupied = new ArrayList<>();
-        for (Named p : places) elevation.dot(g, p.spot, 3.5, MapView.WAYPOINT);
+        List<Named> names = names();
+        for (Named p : names) elevation.dot(g, p.spot, 3.5, MapView.WAYPOINT);
         g.setFont(Theme.font(Font.PLAIN, 11));
         FontMetrics m = g.getFontMetrics();
-        for (Named p : places) {
+        for (Named p : names) {
             if (Double.isNaN(p.spot.sample.ele())) continue;
             int w = m.stringWidth(p.name), h = m.getHeight();
             int x = (int) Math.max(LEFT, Math.min(getWidth() - RIGHT - w, x(p.spot.meters) - w / 2.0));
@@ -235,10 +393,23 @@ final class ProfilePanel extends JComponent {
                     line = Math.min(line, elevation.y(s.sample.ele()));
                 }
             }
-            int y = (int) line - 6 - h;
-            Rectangle box = new Rectangle(x - 4, y, w + 8, h);
-            if (y < ELEVATION_TOP - 8 || occupied.stream().anyMatch(box::intersects)) continue;
-            occupied.add(box);
+            // 선 바로 위가 막혔으면 한 줄씩 올려 보고, 그래도 없으면 선 아래에 적는다.
+            int above = (int) line - 6 - h, below = (int) elevation.y(p.spot.sample.ele()) + 6;
+            int y = Integer.MIN_VALUE;
+            for (int at : new int[] {above, above - h, above - 2 * h, below}) {
+                Rectangle box = new Rectangle(x - 4, at, w + 8, h);
+                if (at < TOP - 8 || at + h > elevation.top + elevation.height || occupied.stream().anyMatch(box::intersects)) continue;
+                occupied.add(box);
+                y = at;
+                break;
+            }
+            if (y == Integer.MIN_VALUE) continue;
+            if (y < above) { // 떨어져 적은 이름은 지점과 가는 선으로 잇는다.
+                double at = x(p.spot.meters);
+                g.setColor(Theme.FAINT);
+                g.setStroke(new BasicStroke(1));
+                g.draw(new Line2D.Double(at, y + h, at, elevation.y(p.spot.sample.ele()) - 4));
+            }
             MapView.outlined(g, p.name, x, y + m.getAscent(), Theme.TEXT);
         }
     }

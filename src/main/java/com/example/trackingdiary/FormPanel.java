@@ -68,6 +68,8 @@ final class FormPanel extends JPanel {
         text(Field.ASCENT, 5, 0, 1).setToolTipText("오르막을 모두 더한 높이입니다. 비어 있으면 GPX로 계산해 채웁니다");
         text(Field.DESCENT, 5, 2, 1).setToolTipText("내리막을 모두 더한 높이입니다. 비어 있으면 GPX로 계산해 채웁니다");
 
+        text(Field.HIGHEST, 6, 0, 1).setToolTipText("가장 높은 곳의 고도입니다. 비어 있으면 GPX로 채웁니다");
+        text(Field.LOWEST, 6, 2, 1).setToolTipText("가장 낮은 곳의 고도입니다. 비어 있으면 GPX로 채웁니다");
         JButton manage = new JButton("신발 목록");
         manage.setFont(Theme.font(Font.PLAIN, 12));
         manage.setToolTipText("신발을 등록하고 누적 거리를 봅니다");
@@ -75,18 +77,18 @@ final class FormPanel extends JPanel {
         shoes.addActionListener(e -> {
             if (!loading) onEdit.accept(Field.SHOES);
         });
-        text(Field.HEART, 6, 0, 1);
-        place(Field.SHOES, shoes, 7, 0, 2);
-        add(manage, at(7, 3, 1, 0));
-        choice(Field.CLUB, DiaryForm.CLUBS, 8, 0);
-        choice(Field.NOTICE, DiaryForm.NOTICES, 8, 2);
-        choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 9, 0);
-        choice(Field.FEATURE, DiaryForm.FEATURES, 9, 2);
+        text(Field.HEART, 7, 0, 1);
+        place(Field.SHOES, shoes, 8, 0, 2);
+        add(manage, at(8, 3, 1, 0));
+        choice(Field.CLUB, DiaryForm.CLUBS, 9, 0);
+        choice(Field.NOTICE, DiaryForm.NOTICES, 9, 2);
+        choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 10, 0);
+        choice(Field.FEATURE, DiaryForm.FEATURES, 10, 2);
         score(Field.NOTICE_SCORE, 0, "이번 산행의 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
         score(Field.HIKE_SCORE, 2, "이번 산행의 산행점수입니다. 행산 산행 1점, 해외원정 2점(2024년부터), 정기산행은 1점 추가");
-        total("총공지점수", noticeTotal, 11, 0, "이 일지까지 쌓인 행산 공지점수입니다");
-        total("총산행점수", hikeTotal, 11, 2, "이 일지까지 쌓인 행산 산행점수입니다");
-        remark(12);
+        total("총공지점수", noticeTotal, 12, 0, "이 일지까지 쌓인 행산 공지점수입니다");
+        total("총산행점수", hikeTotal, 12, 2, "이 일지까지 쌓인 행산 산행점수입니다");
+        remark(13);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 적으면 따라 채워지고, 여기서 고르면 운동명에도 들어갑니다");
         }
@@ -99,7 +101,7 @@ final class FormPanel extends JPanel {
 
     /** 계산해 채우지만 직접 고칠 수도 있는 점수 칸. */
     private void score(Field field, int column, String help) {
-        JTextField input = text(field, 10, column, 1);
+        JTextField input = text(field, 11, column, 1);
         input.setToolTipText("<html>" + help + ".<br>회칙이 다르면 직접 고칠 수 있습니다. 고친 점수는 굵게 나오고, 지우면 다시 자동으로 계산합니다</html>");
         input.addFocusListener(new FocusAdapter() {
             @Override

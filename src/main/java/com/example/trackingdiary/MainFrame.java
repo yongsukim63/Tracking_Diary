@@ -1292,7 +1292,8 @@ final class MainFrame extends JFrame {
 
         @Override
         public void exportRoute(Path target) throws IOException {
-            Files.copy(store.route(date).file(), target, StandardCopyOption.REPLACE_EXISTING);
+            // 직접 찍은 위치도 지점으로 함께 내보낸다.
+            Files.writeString(target, Landmarks.withPoints(Files.readString(store.route(date).file()), store.places(date)));
         }
 
         @Override

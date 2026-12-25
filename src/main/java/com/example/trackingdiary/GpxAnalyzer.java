@@ -24,8 +24,6 @@ import javax.xml.stream.XMLStreamReader;
 public final class GpxAnalyzer {
     /** 이보다 느리면(약 1km/h) 멈춘 것으로 본다. */
     private static final double MIN_MOVING_MPS = 0.3;
-    /** GPS 고도 오차가 누적 상승에 쌓이지 않도록, 이보다 작은 변화는 무시한다. */
-    private static final double ELEVATION_NOISE_M = 5;
     /** 경로에서 이보다 멀리 있는 웨이포인트는 지나가지 않은 곳으로 본다. */
     private static final double WAYPOINT_RANGE_M = 200;
     /** GPS 오차로 속도가 튀지 않도록 앞뒤로 이만큼의 이동을 평균 낸다. */
@@ -249,7 +247,8 @@ public final class GpxAnalyzer {
         if (name == null) name = gpx.metadataName;
         if (name == null || name.isBlank()) name = fallbackName;
 
-        double distance = 0, timedDistance = 0, ascent = 0, descent = 0;
+        double distance = 0, timedDistance = 0;
+        Profile.Climb climb = new Profile.Climb();
         Double minEle = null, maxEle = null;
         Instant start = null, end = null;
         Duration moving = Duration.ZERO;
@@ -258,7 +257,7 @@ public final class GpxAnalyzer {
             Point previous = null;
             Point timed = null;          // 마지막으로 시각이 있던 점
             double sinceTimed = 0;       // 그 점 이후 이동 거리
-            Double elevationRef = null;
+            climb.restart();
             for (Point p : segment) {
                 if (previous != null) {
                     double step = distance(previous, p);
@@ -281,22 +280,15 @@ public final class GpxAnalyzer {
                 if (p.ele != null) {
                     minEle = minEle == null ? p.ele : Math.min(minEle, p.ele);
                     maxEle = maxEle == null ? p.ele : Math.max(maxEle, p.ele);
-                    if (elevationRef == null) {
-                        elevationRef = p.ele;
-                    } else if (Math.abs(p.ele - elevationRef) >= ELEVATION_NOISE_M) {
-                        double change = p.ele - elevationRef;
-                        if (change > 0) ascent += change;
-                        else descent -= change;
-                        elevationRef = p.ele;
-                    }
+                    climb.add(p.ele);
                 }
                 previous = p;
             }
         }
 
-        Activity activity = Activity.of(gpx.type, TrackSummary.kmh(timedDistance, moving), distance, ascent);
+        Activity activity = Activity.of(gpx.type, TrackSummary.kmh(timedDistance, moving), distance, climb.ascent);
         return new TrackSummary(oneLine(name), activity, start, end, moving,
-                distance, ascent, descent, minEle, maxEle, passed(gpx.waypoints, segments), thin(segments));
+                distance, climb.ascent, climb.descent, minEle, maxEle, passed(gpx.waypoints, segments), thin(segments));
     }
 
     private static String oneLine(String s) {

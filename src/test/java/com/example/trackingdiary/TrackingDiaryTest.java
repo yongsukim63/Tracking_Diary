@@ -1036,6 +1036,126 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void summarizesClimbAboveGraph() throws IOException {
+        Path file = gpx("<trk><trkseg>" + pt(37.00, "100", "") + pt(37.01, "103", "") + pt(37.02, "1300", "") + pt(37.03, "900.4", "")
+                + "</trkseg><trkseg>" + pt(37.10, "95", "") + pt(37.11, "x", "") + pt(37.12, "145", "") + "</trkseg></trk>");
+        ProfilePanel panel = new ProfilePanel(s -> {}, g -> {});
+        panel.setTracks(List.of(GpxAnalyzer.readPath(file)));
+        assertEquals("상승 1,250 m    하강 400 m    최대 1,300 m    최소 95 m", panel.summary());
+        TrackSummary t = GpxAnalyzer.analyze(file);
+        assertEquals(1250, t.ascentM(), 0.01, "일지의 상승고도와 같다");
+        assertEquals(399.6, t.descentM(), 0.01);
+        panel.setTracks(List.of(GpxAnalyzer.readPath(gpx("<trk><trkseg>" + pt(37, "x", "") + pt(37.01, "x", "") + "</trkseg></trk>"))));
+        assertEquals("", panel.summary(), "고도 정보가 없으면 적지 않는다");
+    }
+
+    @Test
+    void namesPlacesOnGraph() throws IOException {
+        // 37.00에서 37.04까지 갔다가 되돌아온다.
+        StringBuilder points = new StringBuilder();
+        for (int i = 0; i <= 8; i++) points.append(pt(37 + (i <= 4 ? i : 8 - i) * 0.01, "100", ""));
+        TrackPath track = GpxAnalyzer.readPath(gpx("<trk><trkseg>" + points + "</trkseg></trk>"));
+        ProfilePanel panel = new ProfilePanel(s -> {}, g -> {});
+        panel.setTracks(List.of(track));
+        assertEquals(List.of(), panel.marks());
+        List<TrackPath.Place> places = List.of(new TrackPath.Place("들머리", 37, 127), new TrackPath.Place("고개", 37.0201, 127),
+                new TrackPath.Place("정상", 37.04, 127), new TrackPath.Place("날머리", 37, 127), new TrackPath.Place("먼 곳", 38, 127));
+        panel.setPlaces(places, 0);
+        assertEquals(List.of("들머리 0.0", "고개 2.2", "정상 4.4", "날머리 8.9"), panel.marks(), "찍은 차례대로 지나간 곳에 적는다");
+        panel.setPlaces(places.subList(1, 3), -1);
+        assertEquals(2, panel.marks().size(), "기록한 경로에도 가까운 위치의 이름을 적는다");
+        panel.setTracks(List.of());
+        assertEquals(List.of(), panel.marks());
+    }
+
+    @Test
+    void fillsHighestAndLowest() throws IOException {
+        DiaryForm.Field high = DiaryForm.Field.HIGHEST, low = DiaryForm.Field.LOWEST;
+        Path file = gpx("<trk><trkseg>" + pt(37.00, "-3.4", "") + pt(37.01, "1250.6", "") + "</trkseg></trk>");
+        TrackSummary t = GpxAnalyzer.analyze(file);
+        DiaryForm form = DiaryWriter.climb(t);
+        assertEquals(List.of("1251", "-3"), List.of(form.get(high), form.get(low)));
+        assertFalse(form.invalid(low), "바닷가의 고도는 0보다 낮을 수 있다");
+        assertTrue(form.with(high, "높음").invalid(high));
+
+        String draft = DiaryWriter.draft(t, LocalDate.of(2026, 5, 9), SEOUL);
+        assertEquals(draft, DiaryWriter.syncAll(draft, form));
+        assertTrue(DiaryWriter.sync(draft, form.with(high, "1260"), high).contains("▶ 최고고도 : 1,260m\n"));
+        assertTrue(DiaryWriter.sync(draft, form.with(low, "10"), low).contains("▶ 최소고도 : 10m\n"));
+        assertEquals(draft, DiaryWriter.sync(draft, form.with(low, ""), low));
+
+        DiaryStore store = new DiaryStore(temp.resolve("high")), other = new DiaryStore(temp.resolve("high2"));
+        store.addJournal(LocalDate.of(2026, 5, 9), "글", form.with(DiaryForm.Field.NAME, "바닷가"));
+        Path excel = temp.resolve("high.xlsx");
+        ExcelDiary.write(store, d -> true, excel);
+        assertEquals(1, ExcelDiary.plan(store, excel).same());
+        ExcelDiary.apply(other, ExcelDiary.plan(other, excel), false);
+        assertEquals("-3", other.journals(LocalDate.of(2026, 5, 9)).get(0).form().get(low));
+    }
+
+    @Test
+    void addsLandmarksPassedByRoute() throws IOException {
+        TileKey key = new TileKey(14, (int) (TileKey.worldX(127) * 16384), (int) (TileKey.worldY(37.65) * 16384));
+        java.util.function.BiFunction<String, java.util.Map<String, Object>, VectorTile.Feature> at = (name, tags) -> {
+            java.awt.geom.Path2D path = new java.awt.geom.Path2D.Double();
+            path.moveTo(0.5, 0.5);
+            java.util.Map<String, Object> all = new java.util.HashMap<>(tags);
+            all.put("name", name);
+            return new VectorTile.Feature(VectorTile.POINT, all, path);
+        };
+        List<TrackPath.Place> named = Landmarks.named(VectorTile.of(java.util.Map.of(
+                "mountain_peak", List.of(at.apply("매봉", java.util.Map.of("class", "peak")), at.apply("하루재", java.util.Map.of("class", "saddle"))),
+                "poi", List.of(at.apply("철탑삼거리", java.util.Map.of("class", "information", "subclass", "guidepost")),
+                        at.apply("정상 1.2km", java.util.Map.of("class", "information", "subclass", "guidepost")),
+                        at.apply("수유사거리", java.util.Map.of("class", "bus", "subclass", "bus_stop")),
+                        at.apply("대성문", java.util.Map.of("class", "castle", "subclass", "castle")),
+                        at.apply("서울대정문", java.util.Map.of("class", "attraction", "subclass", "attraction"))))), key);
+        assertEquals(List.of("매봉", "하루재", "철탑삼거리", "대성문"), named.stream().map(TrackPath.Place::name).toList());
+        assertEquals(key.x() + 0.5, TileKey.worldX(named.get(0).lon()) * 16384, 1e-6);
+        assertEquals(key.y() + 0.5, TileKey.worldY(named.get(0).lat()) * 16384, 1e-6);
+
+        assertEquals(List.of("사당역 2", "관음사 2", "입구 정류장 4"), Landmarks.spots(VectorTile.of(java.util.Map.of("poi", List.of(
+                at.apply("사당", java.util.Map.of("class", "railway", "subclass", "subway")),
+                at.apply("관음사", java.util.Map.of("class", "place_of_worship", "subclass", "buddhist")),
+                at.apply("입구 정류장", java.util.Map.of("class", "bus", "subclass", "bus_stop")),
+                at.apply("ST 11 / 사당역갈림길 500m", java.util.Map.of("class", "information", "subclass", "guidepost")),
+                at.apply("정상 1.2km", java.util.Map.of("class", "information", "subclass", "guidepost")),
+                at.apply("김밥집", java.util.Map.of("class", "restaurant", "subclass", "restaurant"))))), key)
+                .stream().map(s -> s.place().name() + " " + s.weight()).toList());
+
+        String gpx = "<gpx><trk><trkseg><trkpt lon=\"127.0\" lat=\"37.0\"/><trkpt lon=\"127.0\" lat=\"37.05\"/><trkpt lon=\"127.0\" lat=\"37.0\"/></trkseg></trk></gpx>";
+        List<TrackPath.Place> found = List.of(new TrackPath.Place("뒤 봉", 37.03, 127.0003), new TrackPath.Place("앞 고개", 37.01, 127),
+                new TrackPath.Place("앞 고개", 37.0101, 127), new TrackPath.Place("먼 봉", 37.02, 127.002), new TrackPath.Place("A&B봉", 37.04, 127),
+                new TrackPath.Place("출발 봉", 37.0001, 127));
+        List<TrackPath.Place> passed = Landmarks.passed(found, Landmarks.line(gpx), List.of(new TrackPath.Place("들머리", 37, 127)));
+        assertEquals(List.of("앞 고개", "뒤 봉", "A&B봉"), passed.stream().map(TrackPath.Place::name).toList(), "지나는 차례로, 찍은 위치와 겹치지 않게");
+        TrackPath path = GpxAnalyzer.readPath(Files.writeString(temp.resolve("route.gpx"), Landmarks.withPoints(gpx, passed)));
+        assertEquals(List.of("앞 고개", "뒤 봉", "A&B봉"), path.waypoints().stream().map(TrackPath.Place::name).toList());
+        assertEquals(gpx, Landmarks.withPoints(gpx, List.of()));
+    }
+
+    @Test
+    void remembersGraphShape() throws IOException {
+        Path file = temp.resolve("home/map-graph.properties");
+        assertEquals(GraphSettings.DEFAULT, GraphSettings.load(file));
+        GraphSettings chosen = GraphSettings.DEFAULT.withSpeed(false).withScale(2);
+        chosen.save(file);
+        assertEquals(chosen, GraphSettings.load(file));
+        Files.writeString(file, "scale=크게");
+        assertEquals(GraphSettings.DEFAULT, GraphSettings.load(file));
+
+        ProfilePanel panel = new ProfilePanel(s -> {}, g -> {});
+        assertEquals(246, panel.getPreferredSize().height);
+        panel.resizeTo(400);
+        assertEquals(400, panel.getPreferredSize().height);
+        panel.setSettings(panel.settings().withSpeed(false));
+        assertTrue(panel.getPreferredSize().height < 300, "속도를 끄면 그만큼 낮아진다");
+        panel.resizeTo(10);
+        assertEquals(GraphSettings.MIN, panel.settings().scale(), "너무 낮추면 멈춘다");
+        assertFalse(GraphSettings.DEFAULT.withSpeed(false).withElevation(false).visible());
+    }
+
+    @Test
     void usesLocalTimeOfTrack() throws IOException {
         assertEquals(java.util.Optional.of(SEOUL), TimeZones.find(36.73, 129.33));
         assertEquals(ZoneId.of("Asia/Kathmandu"), TimeZones.at(27.98, 86.83));
