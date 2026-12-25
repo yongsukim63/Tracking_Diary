@@ -71,10 +71,17 @@ public final class DiaryWriter {
     static DiaryForm form(TrackSummary t, ZoneId zone) {
         DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, t.name()).with(DiaryForm.Field.PLACE, place(t))
                 .with(DiaryForm.Field.TYPE, t.activity() == Activity.UNKNOWN ? "" : t.activity().label)
-                .with(DiaryForm.Field.DISTANCE, kilometers(t.distanceM()));
+                .with(DiaryForm.Field.DISTANCE, kilometers(t.distanceM())).fill(climb(t));
         if (!t.hasTime()) return form;
         return form.with(DiaryForm.Field.START, DiaryForm.format(DiaryForm.Field.START, t.start().atZone(zone).toLocalTime()))
                 .with(DiaryForm.Field.END, DiaryForm.format(DiaryForm.Field.END, t.end().atZone(zone).toLocalTime()));
+    }
+
+    /** GPX로 계산한 상승고도와 하강고도. 고도 정보가 없으면 빈 입력칸. */
+    static DiaryForm climb(TrackSummary t) {
+        if (t == null || t.maxEle() == null) return DiaryForm.EMPTY;
+        return DiaryForm.EMPTY.with(DiaryForm.Field.ASCENT, Long.toString(Math.round(t.ascentM())))
+                .with(DiaryForm.Field.DESCENT, Long.toString(Math.round(t.descentM())));
     }
 
     /** 찍어 둔 위치와 그 위치를 이은 경로로 채울 수 있는 입력칸. */
@@ -96,6 +103,11 @@ public final class DiaryWriter {
             case PLACE -> setLine(text, "▶ 산 행 지 :", value);
             case SHOES -> setLine(text, "▶ 신 발 :", value);
             case DISTANCE -> setLine(text, "▶ 거 리 :", value.isEmpty() ? "" : "약 " + value + " km");
+            case ASCENT, DESCENT -> {
+                double up = form.number(DiaryForm.Field.ASCENT), down = form.number(DiaryForm.Field.DESCENT);
+                if (Double.isNaN(up) || Double.isNaN(down)) yield text;
+                yield setLine(text, "▶ 오르내림 :", String.format(Locale.ROOT, "+%,dm -%,dm", Math.round(up), Math.round(down)));
+            }
             case START, END -> {
                 LocalTime start = form.time(DiaryForm.Field.START), end = form.time(DiaryForm.Field.END);
                 if (start == null || end == null) yield text;

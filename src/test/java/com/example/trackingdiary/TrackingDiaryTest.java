@@ -677,6 +677,31 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void fillsClimbFromGpx() throws IOException {
+        Path gpx = gpx("<trk><name>뒷산</name><trkseg>" + pt(37.00, "100", "2026-05-02T23:00:00Z") + pt(37.01, "1300", "2026-05-02T23:40:00Z")
+                + pt(37.02, "1050", "2026-05-03T00:10:00Z") + "</trkseg></trk>");
+        TrackSummary t = GpxAnalyzer.analyze(gpx);
+        DiaryForm form = DiaryWriter.form(t, SEOUL);
+        assertEquals(List.of("1200", "250"), List.of(form.get(DiaryForm.Field.ASCENT), form.get(DiaryForm.Field.DESCENT)));
+        assertEquals(form, DiaryForm.read(form.write()));
+        String draft = DiaryWriter.draft(t, LocalDate.of(2026, 5, 3), SEOUL);
+        assertEquals(draft, DiaryWriter.sync(draft, form, DiaryForm.Field.ASCENT));
+        assertTrue(DiaryWriter.sync(draft, form.with(DiaryForm.Field.DESCENT, "300"), DiaryForm.Field.DESCENT).contains("▶ 오르내림 : +1,200m -300m\n"));
+        assertEquals(DiaryForm.EMPTY, DiaryWriter.climb(GpxAnalyzer.analyze(
+                gpx("<rte><rtept lat=\"37\" lon=\"127\"/><rtept lat=\"37.01\" lon=\"127\"/></rte>"))), "고도가 없으면 비워 둔다");
+
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        Path track = store.addTrack(day, gpx("<trk><name>뒷산</name><trkseg>" + pt(37.00, "100", "2026-05-02T23:00:00Z")
+                + pt(37.01, "1300", "2026-05-02T23:40:00Z") + "</trkseg></trk>"), t);
+        store.writeForm(day, track, form.with(DiaryForm.Field.ASCENT, "").with(DiaryForm.Field.DESCENT, ""));
+        Path file = temp.resolve("일지.xlsx");
+        ExcelDiary.write(store, d -> true, file);
+        assertEquals("1200", ExcelFile.read(file).sheets().get(0).rows().get(1).get(17).value().replace(".0", ""));
+        assertEquals(1, ExcelDiary.plan(store, file).same(), "GPX로 채워 내보낸 고도는 바뀐 것이 아니다");
+    }
+
+    @Test
     void exportsAndImportsExcel() throws IOException {
         DiaryStore store = new DiaryStore(temp.resolve("store"));
         LocalDate day = LocalDate.of(2024, 1, 4);

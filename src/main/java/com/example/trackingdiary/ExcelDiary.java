@@ -44,11 +44,11 @@ final class ExcelDiary {
     record Exported(int count, int cut) {}
 
     private static final List<String> HEADERS = List.of("날짜", "운동명", "장소", "날씨", "시작(시:분)", "종료(시:분:초)",
-            "훈련종류", "거리(km)", "체중(kg)", "심박수", "훈련내용", "소속", "공지", "공지종류", "특징", "신발", "특이사항");
-    private static final int[] WIDTHS = {12, 38, 26, 9, 11, 14, 10, 9, 9, 8, 50, 9, 9, 10, 9, 26, 40};
+            "훈련종류", "거리(km)", "체중(kg)", "심박수", "훈련내용", "소속", "공지", "공지종류", "특징", "신발", "특이사항", "상승고도(m)", "하강고도(m)");
+    private static final int[] WIDTHS = {12, 38, 26, 9, 11, 14, 10, 9, 9, 8, 50, 9, 9, 10, 9, 26, 40, 12, 12};
     private static final Pattern DATE = Pattern.compile("(\\d{4})\\s*[-./년]\\s*(\\d{1,2})\\s*[-./월]\\s*(\\d{1,2}).*");
     private static final Pattern SHOES = Pattern.compile("(?m)^▶\\s*신\\s*발\\s*:(.*)$");
-    private static final List<Field> NUMBERS = List.of(Field.DISTANCE, Field.WEIGHT, Field.HEART);
+    private static final List<Field> NUMBERS = List.of(Field.DISTANCE, Field.ASCENT, Field.DESCENT, Field.WEIGHT, Field.HEART);
     private static final int DAY_SECONDS = 86_400;
 
     private ExcelDiary() {}
@@ -88,6 +88,8 @@ final class ExcelDiary {
         cells.add(cell(f, Field.SHOES));
         String remark = f.get(Field.REMARK);
         cells.add(Cell.text(remark.substring(0, Math.min(remark.length(), ExcelFile.MAX_TEXT))));
+        cells.add(cell(f, Field.ASCENT));
+        cells.add(cell(f, Field.DESCENT));
         return cells;
     }
 
@@ -142,7 +144,9 @@ final class ExcelDiary {
                 continue;
             }
             day.remove(old);
-            boolean equal = tidy(merged(row, old)).equals(tidy(old.form()))
+            // 내보낼 때 GPX로 채운 고도는 일지에 없어도 바뀐 것으로 보지 않는다.
+            DiaryForm kept = old.form().fill(DiaryWriter.climb(old.summary()));
+            boolean equal = tidy(row.form.fill(kept)).equals(tidy(kept))
                     && (row.text.isBlank() || lines(row.text).equals(lines(old.text())));
             if (!equal) {
                 changed.add(new Change(row, old));
@@ -252,6 +256,8 @@ final class ExcelDiary {
                 case "종료" -> form = form.with(Field.END, time(cell, Field.END));
                 case "운동종류", "훈련종류" -> form = form.with(Field.TYPE, word(cell));
                 case "거리" -> form = form.with(Field.DISTANCE, word(cell));
+                case "상승고도" -> form = form.with(Field.ASCENT, word(cell));
+                case "하강고도" -> form = form.with(Field.DESCENT, word(cell));
                 case "체중" -> form = form.with(Field.WEIGHT, word(cell));
                 case "심박수" -> form = form.with(Field.HEART, number(cell) == 0 ? "" : word(cell)); // 재지 않은 날은 0이다.
                 case "소속" -> form = form.with(Field.CLUB, word(cell));

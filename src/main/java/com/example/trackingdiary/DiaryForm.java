@@ -17,7 +17,7 @@ import java.util.stream.Collectors;
 record DiaryForm(Map<Field, String> values) {
     enum Field {
         NAME("운동명"), PLACE("장소"), WEATHER("날씨"), START("시작"), END("종료"), TYPE("훈련종류"),
-        DISTANCE("거리(km)"), WEIGHT("체중(kg)"), HEART("심박수"), SHOES("신발"), FEATURE("특징"),
+        DISTANCE("거리(km)"), ASCENT("상승고도(m)"), DESCENT("하강고도(m)"), WEIGHT("체중(kg)"), HEART("심박수"), SHOES("신발"), FEATURE("특징"),
         CLUB("소속"), NOTICE("공지"), NOTICE_KIND("공지종류"),
         /** 여러 줄로 적을 수 있는 유일한 칸. */
         REMARK("특이사항");
@@ -89,7 +89,7 @@ record DiaryForm(Map<Field, String> values) {
         return new DiaryForm(next);
     }
 
-    /** 거리, 체중, 심박수에 적힌 수. 적지 않았거나 수가 아니면 NaN. */
+    /** 거리, 상승고도, 하강고도, 체중, 심박수에 적힌 수. 적지 않았거나 수가 아니면 NaN. */
     double number(Field field) {
         String value = get(field).replace(",", "");
         return value.matches("\\d+(\\.\\d*)?|\\.\\d+") ? Double.parseDouble(value) : Double.NaN;
@@ -113,7 +113,7 @@ record DiaryForm(Map<Field, String> values) {
         if (get(field).isEmpty()) return false;
         return switch (field) {
             case START, END -> time(field) == null;
-            case DISTANCE, WEIGHT, HEART -> Double.isNaN(number(field));
+            case DISTANCE, ASCENT, DESCENT, WEIGHT, HEART -> Double.isNaN(number(field));
             default -> false;
         };
     }

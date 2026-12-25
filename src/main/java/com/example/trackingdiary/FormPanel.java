@@ -59,6 +59,8 @@ final class FormPanel extends JPanel {
         text(Field.END, 3, 2, 1).setToolTipText("시:분:초 (예: 10:27:00). 초는 생략해도 됩니다");
         text(Field.DISTANCE, 4, 0, 1);
         text(Field.WEIGHT, 4, 2, 1);
+        text(Field.ASCENT, 5, 0, 1).setToolTipText("오르막을 모두 더한 높이입니다. 비어 있으면 GPX로 계산해 채웁니다");
+        text(Field.DESCENT, 5, 2, 1).setToolTipText("내리막을 모두 더한 높이입니다. 비어 있으면 GPX로 계산해 채웁니다");
 
         JButton manage = new JButton("신발 목록");
         manage.setFont(Theme.font(Font.PLAIN, 12));
@@ -67,16 +69,16 @@ final class FormPanel extends JPanel {
         shoes.addActionListener(e -> {
             if (!loading) onEdit.accept(Field.SHOES);
         });
-        text(Field.HEART, 5, 0, 1);
-        place(Field.SHOES, shoes, 6, 0, 2);
-        add(manage, at(6, 3, 1, 0));
-        choice(Field.CLUB, DiaryForm.CLUBS, 7, 0);
-        choice(Field.NOTICE, DiaryForm.NOTICES, 7, 2);
-        choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 8, 0);
-        choice(Field.FEATURE, DiaryForm.FEATURES, 8, 2);
+        text(Field.HEART, 6, 0, 1);
+        place(Field.SHOES, shoes, 7, 0, 2);
+        add(manage, at(7, 3, 1, 0));
+        choice(Field.CLUB, DiaryForm.CLUBS, 8, 0);
+        choice(Field.NOTICE, DiaryForm.NOTICES, 8, 2);
+        choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 9, 0);
+        choice(Field.FEATURE, DiaryForm.FEATURES, 9, 2);
         score("공지점수", noticeScore, 0, "이 일지까지 쌓인 행산 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
         score("산행점수", hikeScore, 2, "이 일지까지 쌓인 행산 산행점수입니다. 행산 산행 1점, 해외원정 2점(2024년부터), 정기산행은 1점 추가");
-        remark(10);
+        remark(11);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 적으면 따라 채워지고, 여기서 고르면 운동명에도 들어갑니다");
         }
@@ -92,7 +94,7 @@ final class FormPanel extends JPanel {
         output.setFocusable(false);
         output.setDropTarget(null);
         output.setToolTipText(help);
-        place(name, output, 9, column, 1);
+        place(name, output, 10, column, 1);
     }
 
     /** 이 일지까지 쌓인 점수와 이 일지의 점수를 보여 준다. 아직 세지 못했으면 비운다.
@@ -250,6 +252,18 @@ final class FormPanel extends JPanel {
         setShoes(shoeNames, form.get(Field.SHOES));
         inputs.forEach(input -> input.setEnabled(editable));
         loading = false;
+        showState();
+    }
+
+    /** 빈칸에만 값을 보여 준다. 사용자가 고친 것이 아니므로 알리지 않는다. */
+    void fillBlanks(DiaryForm values) {
+        boolean outer = loading;
+        loading = true;
+        values.values().forEach((field, value) -> {
+            JTextComponent input = texts.get(field);
+            if (input.isEnabled() && !input.isFocusOwner() && input.getText().isBlank()) input.setText(value);
+        });
+        loading = outer;
         showState();
     }
 

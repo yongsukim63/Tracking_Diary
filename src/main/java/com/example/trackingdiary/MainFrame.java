@@ -406,7 +406,10 @@ final class MainFrame extends JFrame {
 
     private void refresh() {
         calendar.show(selected, records);
-        diary.showRecord(records.getOrDefault(selected, DayRecord.EMPTY), track);
+        DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
+        diary.showRecord(record, track);
+        // 예전에 쓴 일지도 GPX로 계산한 고도를 보여 준다. 다른 칸을 고칠 때 함께 저장된다.
+        record.tracks().stream().filter(t -> t.file().equals(track)).findFirst().ifPresent(t -> diary.fillBlanks(DiaryWriter.climb(t.summary())));
         showScores();
     }
 
