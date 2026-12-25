@@ -81,9 +81,16 @@ final class Stats {
         String type = form.get(Field.TYPE);
         if (type.isEmpty() && measured != null && measured.activity() != Activity.UNKNOWN) type = measured.activity().label;
         if (km > 0 || !time.isZero() || !type.isEmpty()) {
-            String club = form.shown(Field.CLUB);
+            String club = club(form.shown(Field.CLUB));
             to.add(new Entry(date, type, club.isEmpty() ? NO_CLUB : club, km, time));
         }
+    }
+
+    /** 이름 전체를 괄호로 싼 소속은 괄호가 없는 것과 같다. 예: (행산)은 행산. */
+    static String club(String name) {
+        String club = name.strip();
+        while (club.matches("[(（][^()（）]+[)）]")) club = club.substring(1, club.length() - 1).strip();
+        return club;
     }
 
     private static List<Bucket> byClub(List<Entry> entries, LocalDate from, LocalDate to) {
@@ -97,32 +104,39 @@ final class Stats {
 
     /** 값의 흐름에 가장 가까운 직선. 가로축은 순서(0, 1, 2…)다.
      *  @param slope 한 구간에 늘어나는 양 */
-    record Trend(double start, double slope) {
-        double at(double index) {
-            return start + slope * index;
-        }
+    /** 이동평균을 낼 구간 수. 일별은 7일, 주별은 4주, 월별은 3개월이다. */
+    static int window(Unit unit) {
+        return switch (unit) {
+            case DAY -> 7;
+            case WEEK -> 4;
+            case MONTH -> 3;
+            case CLUB -> 0;
+        };
     }
 
-    /** 최소제곱법으로 구한 추세선. 기간 끝에 걸리거나 아직 끝나지 않은 구간은 값이 작게 나오므로 뺀다.
-     *  @return 쓸 수 있는 구간이 셋보다 적으면 null */
-    static Trend trend(List<Bucket> buckets, Unit unit, LocalDate today, java.util.function.ToDoubleFunction<Bucket> value) {
-        if (unit == Unit.CLUB) return null;
-        int n = 0;
-        double sx = 0, sy = 0, sxx = 0, sxy = 0;
-        for (int i = 0; i < buckets.size(); i++) {
-            Bucket b = buckets.get(i);
-            LocalDate start = unit.start(b.from);
-            if (!start.equals(b.from) || !unit.next(start).minusDays(1).equals(b.to) || !b.to.isBefore(today)) continue;
-            double y = value.applyAsDouble(b);
-            n++;
-            sx += i;
-            sy += y;
-            sxx += (double) i * i;
-            sxy += i * y;
+    /**
+     * 구간마다 그 구간까지 최근 몇 구간의 평균. 기간 앞의 기록도 써서 첫 구간부터 값이 나오게 하고,
+     * 기간 끝에 걸려 잘린 구간은 온전한 값으로 계산한다.
+     *
+     * @return group의 구간과 같은 순서. 첫 기록보다 앞을 보아야 하거나 아직 끝나지 않은 구간은 NaN.
+     *         이을 수 있는 값이 둘보다 적으면 null
+     */
+    static double[] movingAverage(List<Entry> entries, LocalDate from, LocalDate to, Unit unit, LocalDate today,
+                                  java.util.function.ToDoubleFunction<Bucket> value) {
+        int window = window(unit);
+        LocalDate first = entries.stream().map(Entry::date).min(LocalDate::compareTo).orElse(null);
+        if (window == 0 || first == null) return null;
+        LocalDate early = unit.start(from);
+        for (int i = 1; i < window; i++) early = unit.start(early.minusDays(1));
+        List<Bucket> all = group(entries, early, unit.next(unit.start(to)).minusDays(1), unit);
+        double[] result = new double[all.size() - window + 1];
+        int known = 0;
+        for (int i = 0; i < result.length; i++) {
+            boolean usable = !all.get(i).from.isBefore(unit.start(first)) && all.get(i + window - 1).to.isBefore(today);
+            result[i] = usable ? all.subList(i, i + window).stream().mapToDouble(value).average().orElse(0) : Double.NaN;
+            if (usable) known++;
         }
-        if (n < 3) return null;
-        double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
-        return new Trend((sy - slope * sx) / n, slope);
+        return known < 2 ? null : result;
     }
 
     /** 기간을 구간으로 나눈다. 운동하지 않은 구간도 0으로 넣는다. */

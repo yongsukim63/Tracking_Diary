@@ -588,16 +588,16 @@ class TrackingDiaryTest {
         assertEquals(entries.size(), Stats.group(entries, LocalDate.of(2025, 1, 1), LocalDate.of(2026, 12, 31), Stats.Unit.CLUB)
                 .stream().mapToInt(Stats.Bucket::count).sum(), "소속으로 나눠도 빠지는 일지가 없다");
 
-        List<Stats.Bucket> rising = new java.util.ArrayList<>();
-        for (int m = 1; m <= 5; m++) {
-            LocalDate first = LocalDate.of(2025, m, 1);
-            // 마지막 달은 아직 끝나지 않아 값이 작다.
-            rising.add(new Stats.Bucket(null, first, first.plusMonths(1).minusDays(1), m == 5 ? 0 : 10 + 2 * m, java.time.Duration.ZERO, 1));
-        }
-        Stats.Trend trend = Stats.trend(rising, Stats.Unit.MONTH, LocalDate.of(2025, 5, 10), Stats.Bucket::km);
-        assertEquals(2, trend.slope(), 1e-9);
-        assertEquals(12, trend.at(0), 1e-9);
-        assertNull(Stats.trend(rising.subList(0, 2), Stats.Unit.MONTH, LocalDate.of(2025, 5, 10), Stats.Bucket::km));
+        List<Stats.Entry> rising = new ArrayList<>();
+        // 1월 12km부터 달마다 2km씩 늘고, 5월은 아직 끝나지 않아 값이 작다.
+        for (int m = 1; m <= 5; m++) rising.add(new Stats.Entry(LocalDate.of(2025, m, 5), "", "", m == 5 ? 1 : 10 + 2 * m, Duration.ZERO));
+        LocalDate today = LocalDate.of(2025, 5, 10);
+        assertArrayEquals(new double[] {Double.NaN, Double.NaN, 14, 16, Double.NaN},
+                Stats.movingAverage(rising, LocalDate.of(2025, 1, 1), today, Stats.Unit.MONTH, today, Stats.Bucket::km), 1e-9);
+        assertArrayEquals(new double[] {14, 16}, Stats.movingAverage(rising, LocalDate.of(2025, 3, 20), LocalDate.of(2025, 4, 10),
+                Stats.Unit.MONTH, today, Stats.Bucket::km), 1e-9, "기간 앞의 기록과 잘린 달의 나머지도 쓴다");
+        assertNull(Stats.movingAverage(rising, LocalDate.of(2025, 1, 1), LocalDate.of(2025, 3, 31), Stats.Unit.MONTH, today, Stats.Bucket::km));
+        assertNull(Stats.movingAverage(List.of(), today, today, Stats.Unit.DAY, today, Stats.Bucket::km));
         assertEquals(20, Stats.step(87, false));
         assertEquals(1, Stats.step(2, true));
         assertEquals(0.5, Stats.step(2.2, false));
@@ -933,6 +933,37 @@ class TrackingDiaryTest {
         Files.writeString(file, "map=MAPSFORGE");
         assertEquals(MapSettings.DEFAULT, MapSettings.load(file));
         assertThrows(IOException.class, () -> OfflineMap.tags(Files.writeString(temp.resolve("bad.map"), "hello")));
+    }
+
+    @Test
+    void passesEverythingUntilSomethingIsChosen() {
+        MultiChoice choice = new MultiChoice("모든 종류", () -> {});
+        choice.setItems(List.of("등산", "걷기"));
+        assertTrue(choice.passes("등산") && choice.passes(""));
+        assertEquals("모든 종류 ▼", choice.getText());
+        choice.choose("등산", true);
+        choice.choose("걷기", true);
+        assertTrue(choice.passes("등산") && choice.passes("걷기"));
+        assertFalse(choice.passes("") || choice.passes("조깅"));
+        choice.setItems(List.of("등산")); // 없어진 종류는 고른 것에서 빠진다.
+        assertEquals("등산 ▼", choice.getText());
+        choice.choose("등산", false);
+        assertTrue(choice.passes("조깅"));
+    }
+
+    @Test
+    void countsClubInParenthesesAsTheSame() throws IOException {
+        assertEquals("행산", Stats.club(" (행산) "));
+        assertEquals("행산(근교)", Stats.club("행산(근교)"));
+        assertEquals("()", Stats.club("()"));
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.DISTANCE, "10");
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        store.addJournal(day, "", form.with(DiaryForm.Field.NAME, "(행산) 공지 해외 1일차"));
+        store.addJournal(day, "", form.with(DiaryForm.Field.CLUB, "행산"));
+        List<Stats.Bucket> clubs = Stats.group(Stats.read(store), day, day, Stats.Unit.CLUB);
+        assertEquals(List.of("행산"), clubs.stream().map(Stats.Bucket::name).toList());
+        assertEquals(20, clubs.get(0).km(), 1e-9);
     }
 
     @Test

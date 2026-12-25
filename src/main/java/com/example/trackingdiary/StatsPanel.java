@@ -14,14 +14,12 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
-import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -40,8 +38,6 @@ import javax.swing.table.AbstractTableModel;
 
 /** 고른 기간의 운동량을 일, 주, 월로 묶어 그래프와 표로 보여 준다. */
 final class StatsPanel extends JPanel {
-    private static final String ALL_TYPES = "모든 종류", ALL_CLUBS = "모든 소속";
-
     private enum Period {
         MONTH("최근 1개월"), QUARTER("최근 3개월"), YEAR("최근 1년"), THIS_YEAR("올해"), LAST_YEAR("작년"),
         ALL("전체 기간"), CUSTOM("직접 지정");
@@ -61,7 +57,7 @@ final class StatsPanel extends JPanel {
     private final DiaryStore store;
     private final JComboBox<Period> period = new JComboBox<>(Period.values());
     private final JTextField from = new JTextField(9), to = new JTextField(9);
-    private final JComboBox<String> type = new JComboBox<>(), club = new JComboBox<>();
+    private final MultiChoice type = new MultiChoice("모든 종류", this::refresh), club = new MultiChoice("모든 소속", this::refresh);
     private final JCheckBox trendLine = new JCheckBox("추세선", true);
     private final StatsChart chart = new StatsChart();
     private final JScrollPane scroll = new JScrollPane(chart, JScrollPane.VERTICAL_SCROLLBAR_NEVER,
@@ -103,13 +99,8 @@ final class StatsPanel extends JPanel {
             fillPeriod();
             refresh();
         });
-        for (JComboBox<String> filter : List.of(type, club)) {
-            filter.addActionListener(e -> {
-                if (!loading) refresh();
-            });
-        }
         trendLine.setOpaque(false);
-        trendLine.setToolTipText("늘거나 줄어드는 흐름을 직선으로 보여 줍니다");
+        trendLine.setToolTipText("최근 7일, 4주, 3개월의 평균을 이은 곡선(이동평균)으로 흐름을 보여 줍니다");
         trendLine.addActionListener(e -> refresh());
         for (JTextField field : List.of(from, to)) {
             field.addActionListener(e -> customPeriod());
@@ -238,31 +229,19 @@ final class StatsPanel extends JPanel {
                     message.setText("일지를 읽지 못했습니다: " + e.getCause().getMessage());
                     return;
                 }
-                loading = true;
-                fill(type, ALL_TYPES, Stats.Entry::type);
-                fill(club, ALL_CLUBS, Stats.Entry::club);
-                loading = false;
+                fill(type, Stats.Entry::type);
+                fill(club, Stats.Entry::club);
                 fillPeriod();
                 refresh();
             }
         }.execute();
     }
 
-    /** 일지에 나온 값으로 고를 목록을 만든다. 골라 둔 값이 아직 있으면 그대로 둔다. */
-    private void fill(JComboBox<String> box, String all, java.util.function.Function<Stats.Entry, String> value) {
-        Object old = box.getSelectedItem();
+    /** 일지에 나온 값으로 고를 목록을 만든다. */
+    private void fill(MultiChoice choice, java.util.function.Function<Stats.Entry, String> value) {
         TreeSet<String> found = new TreeSet<>();
         for (Stats.Entry e : entries) if (!value.apply(e).isEmpty()) found.add(value.apply(e));
-        DefaultComboBoxModel<String> names = new DefaultComboBoxModel<>();
-        names.addElement(all);
-        names.addAll(found);
-        box.setModel(names);
-        box.setSelectedItem(old != null && found.contains(old.toString()) ? old : all);
-    }
-
-    private static boolean passes(JComboBox<String> box, String all, String value) {
-        Object chosen = box.getSelectedItem();
-        return chosen == null || chosen.equals(all) || chosen.equals(value);
+        choice.setItems(found);
     }
 
     /** 고른 기간의 날짜를 칸에 적는다. */
@@ -323,14 +302,14 @@ final class StatsPanel extends JPanel {
             return;
         }
         List<Stats.Entry> matching = entries.stream()
-                .filter(e -> passes(type, ALL_TYPES, e.type()) && passes(club, ALL_CLUBS, e.club())).toList();
+                .filter(e -> type.passes(e.type()) && club.passes(e.club())).toList();
         buckets = Stats.group(matching, start, end, unit);
         boolean clubs = unit == Stats.Unit.CLUB;
         if (clubs) { // 많은 소속부터 늘어놓는다.
             buckets = buckets.stream().sorted(Comparator.comparingDouble(measure.value).reversed()).toList();
         }
         trendLine.setEnabled(!clubs);
-        Stats.Trend trend = trendLine.isSelected() ? Stats.trend(buckets, unit, LocalDate.now(), measure.value) : null;
+        double[] trend = trendLine.isSelected() ? Stats.movingAverage(matching, start, end, unit, LocalDate.now(), measure.value) : null;
         chart.show(buckets, unit, measure, trend);
         model.fireTableDataChanged();
         double km = buckets.stream().mapToDouble(Stats.Bucket::km).sum();
@@ -347,17 +326,12 @@ final class StatsPanel extends JPanel {
         });
     }
 
-    private String describe(Stats.Trend trend) {
-        String each = switch (unit) {
-            case DAY -> "하루";
-            case WEEK -> "한 주";
-            default -> "한 달";
-        };
-        double change = Math.abs(trend.slope());
-        String amount = measure == Measure.TIME ? String.format(Locale.ROOT, "%.1f분", change * 60)
-                : String.format(Locale.ROOT, change < 0.1 ? "%.3f" : "%.2f", change) + (measure == Measure.COUNT ? "회" : " km");
-        if (amount.matches("0\\.0+\\D.*")) return "추세선(점선): 거의 변화가 없습니다.";
-        return "추세선(점선): " + each + "에 " + amount + "씩 " + (trend.slope() > 0 ? "늘고" : "줄고") + " 있습니다.";
+    private String describe(double[] average) {
+        String last = "";
+        for (int i = average.length - 1; i >= 0 && last.isEmpty(); i--) {
+            if (!Double.isNaN(average[i])) last = " 가장 최근 값은 " + measure.text(average[i]) + "입니다.";
+        }
+        return "추세선: 최근 " + StatsChart.averageName(unit) + "을 이은 곡선입니다." + last;
     }
 
     private final class Model extends AbstractTableModel {

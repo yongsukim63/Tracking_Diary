@@ -9,7 +9,7 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.Line2D;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -40,6 +40,14 @@ final class StatsChart extends JComponent implements Scrollable {
             this.value = value;
         }
 
+        String text(double value) {
+            return switch (this) {
+                case DISTANCE -> kilometers(value);
+                case TIME -> hours(Duration.ofMinutes(Math.round(value * 60)));
+                case COUNT -> String.format(Locale.ROOT, "%.1f회", value);
+            };
+        }
+
         String text(Stats.Bucket b) {
             return switch (this) {
                 case DISTANCE -> kilometers(b.km());
@@ -56,8 +64,8 @@ final class StatsChart extends JComponent implements Scrollable {
     private List<Stats.Bucket> buckets = List.of();
     private Stats.Unit unit = Stats.Unit.MONTH;
     private Measure measure = Measure.DISTANCE;
-    /** 막대 위에 겹쳐 그릴 직선. 그리지 않으면 null. */
-    private Stats.Trend trend;
+    /** 막대 위에 겹쳐 그릴 이동평균. 모르는 구간은 NaN이고, 그리지 않으면 null. */
+    private double[] average;
     private int hovered = -1;
     /** 가로로 스크롤해도 남아 있는 눈금 글자. */
     final JComponent axis = new JComponent() {
@@ -113,6 +121,14 @@ final class StatsChart extends JComponent implements Scrollable {
         return time.isZero() ? "0분" : DiaryWriter.duration(time);
     }
 
+    static String averageName(Stats.Unit unit) {
+        return Stats.window(unit) + switch (unit) {
+            case DAY -> "일";
+            case WEEK -> "주";
+            default -> "개월";
+        } + " 평균";
+    }
+
     static String period(Stats.Bucket b, Stats.Unit unit) {
         if (b.name() != null) return b.name();
         if (unit == Stats.Unit.DAY) return FULL.format(b.from());
@@ -122,8 +138,8 @@ final class StatsChart extends JComponent implements Scrollable {
         return FULL.format(b.from()) + " ~ " + FULL.format(b.to());
     }
 
-    void show(List<Stats.Bucket> buckets, Stats.Unit unit, Measure measure, Stats.Trend trend) {
-        this.trend = trend;
+    void show(List<Stats.Bucket> buckets, Stats.Unit unit, Measure measure, double[] average) {
+        this.average = average;
         this.buckets = buckets;
         this.unit = unit;
         this.measure = measure;
@@ -142,11 +158,13 @@ final class StatsChart extends JComponent implements Scrollable {
     }
 
     private boolean hasData() {
-        return max() > 0;
+        return buckets.stream().anyMatch(b -> measure.value.applyAsDouble(b) > 0);
     }
 
     private double max() {
-        return buckets.stream().mapToDouble(measure.value).max().orElse(0);
+        double max = buckets.stream().mapToDouble(measure.value).max().orElse(0);
+        if (average != null) for (double a : average) if (a > max) max = a; // 기간 앞의 기록 때문에 막대보다 높을 수 있다.
+        return max;
     }
 
     /** 가장 높은 눈금. */
@@ -196,7 +214,7 @@ final class StatsChart extends JComponent implements Scrollable {
             g.setColor(i == hovered ? Theme.ACCENT.darker() : Theme.ACCENT);
             g.fill(bar(x, Math.min(y(value), y(0) - 1), width, y(0)));
         }
-        if (trend != null) paintTrend(g, slot);
+        if (average != null) paintAverage(g, slot);
         if (unit == Stats.Unit.CLUB) paintClubs(g, slot);
         else paintDates(g, slot);
         if (hovered >= 0) {
@@ -226,19 +244,47 @@ final class StatsChart extends JComponent implements Scrollable {
         return bar;
     }
 
-    /** 막대 위에서도 보이게 흰 테두리를 두른 점선. 0 아래로 내려가는 부분은 그리지 않는다. */
-    private void paintTrend(Graphics2D g, double slot) {
+    /** 막대 위에서도 보이게 흰 테두리를 두른 곡선. */
+    private void paintAverage(Graphics2D g, double slot) {
+        Path2D curve = curve(average, slot);
         Graphics2D line = (Graphics2D) g.create();
-        line.clipRect(0, 0, getWidth(), (int) y(0));
-        int last = buckets.size() - 1;
-        Line2D shape = new Line2D.Double(slot / 2, y(trend.at(0)), (last + 0.5) * slot, y(trend.at(last)));
         line.setColor(Theme.BACKGROUND);
         line.setStroke(new BasicStroke(5, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        line.draw(shape);
+        line.draw(curve);
         line.setColor(Theme.TEXT);
-        line.setStroke(new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1, new float[] {8, 5}, 0));
-        line.draw(shape);
+        line.setStroke(new BasicStroke(2, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        line.draw(curve);
+        if (hovered >= 0 && !Double.isNaN(average[hovered])) {
+            double x = (hovered + 0.5) * slot, y = y(average[hovered]);
+            line.setColor(Theme.BACKGROUND);
+            line.fill(new Ellipse2D.Double(x - 6, y - 6, 12, 12));
+            line.setColor(Theme.TEXT);
+            line.fill(new Ellipse2D.Double(x - 4, y - 4, 8, 8));
+        }
         line.dispose();
+    }
+
+    /** 모든 값을 지나는 부드러운 곡선. 이웃한 두 값의 범위를 벗어나 출렁이지 않는다. */
+    private Path2D curve(double[] values, double slot) {
+        Path2D curve = new Path2D.Double();
+        for (int i = 0; i < values.length; i++) {
+            if (Double.isNaN(values[i])) continue;
+            double x = (i + 0.5) * slot;
+            if (i == 0 || Double.isNaN(values[i - 1])) {
+                curve.moveTo(x, y(values[i]));
+                continue;
+            }
+            curve.curveTo(x - slot * 2 / 3, y(values[i - 1] + slope(values, i - 1) / 3),
+                    x - slot / 3, y(values[i] - slope(values, i) / 3), x, y(values[i]));
+        }
+        return curve;
+    }
+
+    /** 그 값에서의 기울기. 양옆의 방향이 다르면 봉우리나 골이므로 0이다. */
+    private static double slope(double[] values, int i) {
+        if (i == 0 || i == values.length - 1) return 0;
+        double before = values[i] - values[i - 1], after = values[i + 1] - values[i];
+        return before * after > 0 ? 2 * before * after / (before + after) : 0; // NaN이 끼면 0이다.
     }
 
     /** 소속은 몇 개 되지 않으므로 이름과 값을 막대마다 적는다. */
@@ -284,6 +330,9 @@ final class StatsChart extends JComponent implements Scrollable {
     private void paintTip(Graphics2D g, Rectangle view, double slot) {
         Stats.Bucket b = buckets.get(hovered);
         String text = period(b, unit) + "   " + kilometers(b.km()) + " · " + hours(b.time()) + " · " + b.count() + "회";
+        if (average != null && !Double.isNaN(average[hovered])) {
+            text += "   " + averageName(unit) + " " + measure.text(average[hovered]);
+        }
         Dimension size = Theme.bubbleSize(g, text);
         double center = (hovered + 0.5) * slot;
         int x = (int) Math.max(view.x + 4, Math.min(view.x + view.width - size.width - 4, center - size.width / 2.0));
