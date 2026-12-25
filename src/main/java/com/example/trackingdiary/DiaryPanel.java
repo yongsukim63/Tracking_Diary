@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -434,15 +435,18 @@ final class DiaryPanel extends JPanel {
         label.setFont(Theme.font(Font.PLAIN, 13));
         label.setForeground(Theme.ACCENT);
         onClick(label, () -> videoActions.play.accept(video));
-        JPanel buttons = new JPanel(new GridLayout(1, 0, 6, 0));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         buttons.setOpaque(false);
-        JButton copy = new JButton("다운로드"), remove = new JButton("삭제");
+        JButton play = new JButton("영상 보기"), copy = new JButton("다운로드"), remove = new JButton("삭제");
+        play.setToolTipText("영상을 재생합니다");
+        play.addActionListener(e -> videoActions.play.accept(video));
         copy.setToolTipText("영상 파일을 다른 폴더에 저장합니다");
         copy.addActionListener(e -> videoActions.copy.accept(video));
         remove.setToolTipText("이 날짜에서 영상 삭제");
         remove.addActionListener(e -> videoActions.remove.accept(video));
-        for (JButton button : List.of(copy, remove)) {
+        for (JButton button : List.of(play, copy, remove)) {
             button.setFont(Theme.font(Font.PLAIN, 12));
+            if (button != play) buttons.add(Box.createHorizontalStrut(6));
             buttons.add(button);
         }
         JPanel row = new JPanel(new BorderLayout(8, 0));

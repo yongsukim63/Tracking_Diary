@@ -99,7 +99,7 @@ final class MainFrame extends JFrame {
         shoes = new ShoeStore(store.root());
         me = Me.load(store.root());
         meView = new MeView(36, me, this::editMe);
-        map = new MapPanel(store.root(), new MeView(28, me, this::editMe), this::showCalendar, this::openPhotos, this::makeVideo);
+        map = new MapPanel(store.root(), new MeView(28, me, this::editMe), this::showCalendar, this::openPhotos);
         autosave.setRepeats(false);
 
         monthLabel.setFont(Theme.font(Font.BOLD, 24));
@@ -1120,7 +1120,7 @@ final class MainFrame extends JFrame {
                     String heading = date.toString();
                     if (!paths.isEmpty()) {
                         double distance = imported.stream().mapToDouble(t -> t.summary().distanceM()).sum();
-                        heading += "   " + imported.get(0).summary().name()
+                        heading += "   " + imported.get(0).file().getFileName().toString().replaceFirst("(?i)\\.gpx$", "")
                                 + (imported.size() > 1 ? " 외 " + (imported.size() - 1) + "개" : "")
                                 + "   " + DiaryWriter.distance(distance);
                     }
@@ -1138,7 +1138,6 @@ final class MainFrame extends JFrame {
         }.execute();
     }
 
-    /** 지도에 띄운 경로로 영상을 만든다. */
     /** 고른 일지의 경로로 영상을 만든다. GPX 없는 일지면 위치를 이은 경로, 그것도 없으면 그날 경로를 모두 쓴다. */
     private void makeDiaryVideo() {
         DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);

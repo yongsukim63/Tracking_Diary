@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
@@ -78,13 +77,12 @@ final class MapPanel extends JPanel {
     private final JButton routeButton;
     private boolean routing;
     private final TileSource tiles;
-    private final JButton videoButton;
 
     private final MeView me;
 
     /** @param folder 지도 설정과 받은 타일을 둘 폴더
      *  @param me     왼쪽 위에 보여 줄 프로필 */
-    MapPanel(Path folder, MeView me, Runnable onBack, BiConsumer<List<Path>, Integer> onOpenPhoto, Consumer<List<TrackPath>> onVideo) {
+    MapPanel(Path folder, MeView me, Runnable onBack, BiConsumer<List<Path>, Integer> onOpenPhoto) {
         super(new BorderLayout());
         this.me = me;
         settingsFile = folder.resolve("map.properties");
@@ -106,8 +104,6 @@ final class MapPanel extends JPanel {
         left.add(title);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         right.setOpaque(false);
-        videoButton = button("영상 만들기", "프로필 사진이 경로를 따라가는 영상을 만듭니다", () -> onVideo.accept(allTracks()));
-        right.add(videoButton);
         right.add(routeButton);
         right.add(mapButton);
         right.add(button("전체 경로", "경로 전체가 보이게 맞추기", map::fit));
@@ -152,7 +148,6 @@ final class MapPanel extends JPanel {
         updateHeader();
         List<TrackPath> all = allTracks();
         profile.setVisible(!all.isEmpty());
-        videoButton.setVisible(!all.isEmpty());
         validate(); // 그래프가 차지할 자리를 정한 다음 지도 배율을 맞춘다.
         map.setPhotos(photos);
         map.setPlaces(places, editor == null ? null : new MapView.PlaceEditor() {
@@ -209,7 +204,6 @@ final class MapPanel extends JPanel {
         map.replaceTracks(all);
         profile.setTracks(all);
         profile.setVisible(!all.isEmpty());
-        videoButton.setVisible(!all.isEmpty());
         revalidate();
     }
 
