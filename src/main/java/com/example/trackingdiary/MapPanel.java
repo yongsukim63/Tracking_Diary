@@ -80,9 +80,13 @@ final class MapPanel extends JPanel {
     private final TileSource tiles;
     private final JButton videoButton;
 
-    /** @param folder 지도 설정과 받은 타일을 둘 폴더 */
-    MapPanel(Path folder, Runnable onBack, BiConsumer<List<Path>, Integer> onOpenPhoto, Consumer<List<TrackPath>> onVideo) {
+    private final MeView me;
+
+    /** @param folder 지도 설정과 받은 타일을 둘 폴더
+     *  @param me     왼쪽 위에 보여 줄 프로필 */
+    MapPanel(Path folder, MeView me, Runnable onBack, BiConsumer<List<Path>, Integer> onOpenPhoto, Consumer<List<TrackPath>> onVideo) {
         super(new BorderLayout());
+        this.me = me;
         settingsFile = folder.resolve("map.properties");
         settings = MapSettings.load(settingsFile);
         tiles = new TileSource(folder.resolve("map-cache"));
@@ -97,6 +101,7 @@ final class MapPanel extends JPanel {
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
         left.setOpaque(false);
+        left.add(me);
         left.add(button("← 달력", "달력으로 돌아가기 (Esc)", onBack));
         left.add(title);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
@@ -178,6 +183,10 @@ final class MapPanel extends JPanel {
         List<TrackPath> all = new ArrayList<>(tracks);
         if (route != null) all.add(route);
         return all;
+    }
+
+    void showMe(Me next) {
+        me.show(next);
     }
 
     private void updateHeader() {

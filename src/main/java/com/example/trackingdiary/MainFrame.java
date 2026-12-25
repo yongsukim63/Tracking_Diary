@@ -3,14 +3,11 @@ package com.example.trackingdiary;
 import java.awt.BorderLayout;
 import java.awt.Desktop;
 import java.awt.CardLayout;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.datatransfer.DataFlavor;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
@@ -61,6 +58,8 @@ final class MainFrame extends JFrame {
     private record Imported(File file, LocalDate date, TrackSummary summary, ZoneId zone) {}
 
     private final DiaryStore store;
+    /** 저장 폴더의 위치를 적어 두는 곳. 바꿀 수 없게 실행했으면 null. */
+    private final Storage storage;
     private final ShoeStore shoes;
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
     private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack,
@@ -86,16 +85,21 @@ final class MainFrame extends JFrame {
     private boolean dirty;
     private BlogDialog blog;
     private Me me;
-    private final AvatarView meAvatar = new AvatarView(36, null, true);
-    private final JLabel meName = new JLabel();
+    private final MeView meView;
 
     MainFrame(DiaryStore store) {
+        this(store, null);
+    }
+
+    MainFrame(DiaryStore store, Storage storage) {
         super("트래킹 다이어리");
         setIconImages(AppIcon.images());
         this.store = store;
+        this.storage = storage;
         shoes = new ShoeStore(store.root());
         me = Me.load(store.root());
-        map = new MapPanel(store.root(), this::showCalendar, this::openPhotos, this::makeVideo);
+        meView = new MeView(36, me, this::editMe);
+        map = new MapPanel(store.root(), new MeView(28, me, this::editMe), this::showCalendar, this::openPhotos, this::makeVideo);
         autosave.setRepeats(false);
 
         monthLabel.setFont(Theme.font(Font.BOLD, 24));
@@ -121,7 +125,7 @@ final class MainFrame extends JFrame {
         header.setBorder(BorderFactory.createEmptyBorder(14, 12, 10, 8));
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         left.setOpaque(false);
-        left.add(meView());
+        left.add(meView);
         left.add(Box.createHorizontalStrut(12));
         left.add(monthLabel);
         header.add(left, BorderLayout.WEST);
@@ -158,42 +162,81 @@ final class MainFrame extends JFrame {
         select(selected);
     }
 
-    /** 달력 왼쪽 위의 프로필 사진과 닉네임. 누르면 내 설정을 연다. */
-    private JPanel meView() {
-        JPanel view = new JPanel(new BorderLayout(8, 0));
-        view.setOpaque(false);
-        view.add(meAvatar, BorderLayout.WEST);
-        view.add(meName, BorderLayout.CENTER);
-        meName.putClientProperty("html.disable", true);
-        meName.setFont(Theme.font(Font.BOLD, 14));
-        view.setToolTipText("누르면 프로필 사진과 닉네임을 넣거나 바꿉니다");
-        view.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        view.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(MouseEvent e) {
-                if (SwingUtilities.isLeftMouseButton(e)) editMe();
-            }
-        });
-        showMe();
-        return view;
-    }
-
     private void showMe() {
-        meAvatar.show(me.avatar());
-        meName.setText(me.name());
-        meName.setForeground(Theme.TEXT);
-        meName.setPreferredSize(null);
-        Dimension size = meName.getPreferredSize();
-        meName.setPreferredSize(new Dimension(me.name().isEmpty() ? 60 : Math.min(90, size.width), Math.max(20, size.height))); // 긴 닉네임은 줄이고, 없으면 누를 자리를 비워 둔다.
-        meName.revalidate();
+        meView.show(me);
+        map.showMe(me);
     }
 
     private void editMe() {
-        MeDialog dialog = new MeDialog(this, store.root(), me);
+        MeDialog dialog = new MeDialog(this, store.root(), me, storage != null);
         dialog.setVisible(true);
         if (dialog.saved() == null) return;
         me = dialog.saved();
         showMe();
+        if (dialog.moving()) chooseStorage();
+    }
+
+    private void chooseStorage() {
+        if (!save()) return; // 저장하지 못한 글이 있으면 옮기지 않는다. 이유는 일기 칸에 나온다.
+        JFileChooser chooser = new JFileChooser(store.root().toAbsolutePath().getParent().toFile());
+        chooser.setDialogTitle("저장 폴더 선택");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        if (chooser.showDialog(this, "이 폴더로") != JFileChooser.APPROVE_OPTION) return;
+        Path chosen = chooser.getSelectedFile().toPath();
+        try {
+            moveStorage(Storage.target(chosen));
+        } catch (IOException e) {
+            warn("이 폴더로 바꿀 수 없습니다.\n" + e.getMessage());
+        }
+    }
+
+    private void moveStorage(Path target) throws IOException {
+        Path from = store.root().toAbsolutePath().normalize();
+        if (target.equals(from)) {
+            warn("지금 쓰고 있는 저장 폴더입니다.");
+            return;
+        }
+        if (Storage.hasDiary(target)) {
+            if (!confirm("이 폴더에는 이미 트래킹 다이어리의 일지가 있습니다.\n" + target
+                    + "\n\n지금 일지는 옮기지 않고, 그 폴더의 일지로 바꿔 열까요?")) return;
+            storage.use(target);
+            reopen(target);
+            return;
+        }
+        long size = Storage.size(from), free = Storage.free(target);
+        if (free < size + (100L << 20)) {
+            warn("남은 공간이 모자랍니다.\n필요한 공간 " + megabytes(size) + ", 남은 공간 " + megabytes(free));
+            return;
+        }
+        if (!confirm("일지와 사진, 영상, 설정을 모두 이 폴더로 복사하고 앞으로 여기에 저장할까요?\n" + target
+                + "\n\n복사할 크기 " + megabytes(size) + ", 남은 공간 " + megabytes(free))) return;
+        busy("새 저장 폴더로 복사하고 확인하는 중…", () -> {
+            Storage.copy(from, target);
+            storage.use(target);
+            return target;
+        }, moved -> {
+            JOptionPane.showMessageDialog(reopen(moved), "저장 폴더를 바꿨습니다.\n" + moved
+                    + "\n\n이전 폴더는 지우지 않았습니다. 일지가 잘 보이는지 확인한 뒤 직접 지우면 공간이 생깁니다.\n" + from,
+                    getTitle(), JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    /** 창을 새로 만들어 모든 화면이 새 폴더를 쓰게 한다. */
+    private MainFrame reopen(Path root) {
+        MainFrame next = new MainFrame(new DiaryStore(root), storage);
+        next.setBounds(getBounds());
+        next.setExtendedState(getExtendedState());
+        next.setVisible(true);
+        dispose();
+        return next;
+    }
+
+    private static String megabytes(long bytes) {
+        return bytes < 1L << 30 ? String.format("%,d MB", (bytes + (1 << 20) - 1) >> 20) : String.format("%,.1f GB", bytes / (double) (1 << 30));
+    }
+
+    private void warn(String message) {
+        JOptionPane.showMessageDialog(this, message, getTitle(), JOptionPane.WARNING_MESSAGE);
     }
 
     private static JButton button(String text, Runnable action) {
