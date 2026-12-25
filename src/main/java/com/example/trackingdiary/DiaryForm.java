@@ -19,6 +19,8 @@ record DiaryForm(Map<Field, String> values) {
         NAME("운동명"), PLACE("장소"), WEATHER("날씨"), START("시작"), END("종료"), TYPE("훈련종류"),
         DISTANCE("거리(km)"), ASCENT("상승고도(m)"), DESCENT("하강고도(m)"), WEIGHT("체중(kg)"), HEART("심박수"), SHOES("신발"), FEATURE("특징"),
         CLUB("소속"), NOTICE("공지"), NOTICE_KIND("공지종류"),
+        /** 직접 고친 점수. 계산한 점수를 그대로 쓰면 비워 둔다. */
+        NOTICE_SCORE("공지점수"), HIKE_SCORE("산행점수"),
         /** 여러 줄로 적을 수 있는 유일한 칸. */
         REMARK("특이사항");
 
@@ -41,6 +43,7 @@ record DiaryForm(Map<Field, String> values) {
     /** 운동명으로 정해지지만 직접 고칠 수도 있는 칸. 정해지는 값과 다를 때만 저장한다. */
     static final List<Field> DERIVED = List.of(Field.CLUB, Field.NOTICE, Field.NOTICE_KIND);
 
+    private static final String SCORE = "\\d{1,4}";
     private static final Pattern TIME = Pattern.compile("(\\d{1,2}):(\\d{2})(?::(\\d{2}))?|(\\d{2})(\\d{2})(\\d{2})?");
     private static final DateTimeFormatter MINUTES = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -114,6 +117,7 @@ record DiaryForm(Map<Field, String> values) {
         return switch (field) {
             case START, END -> time(field) == null;
             case DISTANCE, ASCENT, DESCENT, WEIGHT, HEART -> Double.isNaN(number(field));
+            case NOTICE_SCORE, HIKE_SCORE -> !get(field).matches(SCORE);
             default -> false;
         };
     }
@@ -187,17 +191,27 @@ record DiaryForm(Map<Field, String> values) {
         return result.equals(String.join(" ", words(name))) ? name : result;
     }
 
-    /** 이 일지의 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정과 교육산행은 2점, 공지가 아닌 교육산행은 1점.
-     *  (행산)은 앞선 공지 산행의 연장이라 0점이다. */
+    /** 이 일지의 공지점수. 직접 고친 점수가 있으면 그 점수, 없으면 계산한 점수다. */
     int noticeScore() {
+        return get(Field.NOTICE_SCORE).matches(SCORE) ? Integer.parseInt(get(Field.NOTICE_SCORE)) : countedNotice();
+    }
+
+    /** 이 일지의 산행점수. 직접 고친 점수가 있으면 그 점수, 없으면 계산한 점수다. */
+    int hikeScore(LocalDate date) {
+        return get(Field.HIKE_SCORE).matches(SCORE) ? Integer.parseInt(get(Field.HIKE_SCORE)) : countedHike(date);
+    }
+
+    /** 계산한 행산 공지점수(운동일지 엑셀의 공지여부). 행산 공지는 1점, 그 가운데 해외원정과 교육산행은 2점, 공지가 아닌 교육산행은 1점.
+     *  (행산)은 앞선 공지 산행의 연장이라 0점이다. */
+    int countedNotice() {
         if (shown(Field.CLUB).equals("(행산)")) return 0;
         boolean lesson = get(Field.FEATURE).equals("교육산행");
         if (!shown(Field.NOTICE).equals("공지")) return lesson ? 1 : 0;
         return !shown(Field.CLUB).equals("행산") ? 0 : lesson || shown(Field.NOTICE_KIND).equals("해외원정") ? 2 : 1;
     }
 
-    /** 이 일지의 행산 산행점수. 행산 산행은 1점, 2024년부터의 해외원정은 2점이고 정기산행은 1점을 더한다. (행산)은 0점이다. */
-    int hikeScore(LocalDate date) {
+    /** 계산한 행산 산행점수. 행산 산행은 1점, 2024년부터의 해외원정은 2점이고 정기산행은 1점을 더한다. (행산)은 0점이다. */
+    int countedHike(LocalDate date) {
         boolean abroad = abroadCounts(date) && (shown(Field.NOTICE_KIND).equals("해외원정") || get(Field.FEATURE).equals("해외원정"));
         return !shown(Field.CLUB).equals("행산") ? 0 : (abroad ? 2 : 1) + (get(Field.FEATURE).equals("정기산행") ? 1 : 0);
     }

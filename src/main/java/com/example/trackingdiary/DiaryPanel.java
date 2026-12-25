@@ -281,8 +281,8 @@ final class DiaryPanel extends JPanel {
         return form.form();
     }
 
-    void showForm(DiaryForm value, List<String> shoes) {
-        form.show(value, shoes, isEditable());
+    void showForm(LocalDate date, DiaryForm value, List<String> shoes) {
+        form.show(date, value, shoes, isEditable());
     }
 
     void fillBlanks(DiaryForm values) {

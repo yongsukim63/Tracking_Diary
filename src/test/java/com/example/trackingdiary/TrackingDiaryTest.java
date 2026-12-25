@@ -1289,8 +1289,8 @@ class TrackingDiaryTest {
     @Test
     void showsOwnAndTotalScores() {
         FormPanel panel = new FormPanel(field -> {}, () -> {});
-        panel.show(DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 공지 해외원정 후지산"), List.of(), true);
         LocalDate date = LocalDate.of(2026, 5, 9);
+        panel.show(date, DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 공지 해외원정 후지산"), List.of(), true);
         panel.showScores(date, null);
         assertEquals(List.of("2", "2", "", ""), scores(panel), "총점수를 세기 전에도 이번 점수는 나온다");
         panel.showScores(date, new int[] {10, 20});
@@ -1298,9 +1298,75 @@ class TrackingDiaryTest {
     }
 
     private static List<String> scores(FormPanel panel) {
-        return java.util.stream.Stream.of("공지점수", "산행점수", "총공지점수", "총산행점수").map(name -> java.util.Arrays.stream(panel.getComponents())
+        return java.util.stream.Stream.of("공지점수", "산행점수", "총공지점수", "총산행점수").map(name -> input(panel, name).getText()).toList();
+    }
+
+    private static javax.swing.JTextField input(FormPanel panel, String name) {
+        return java.util.Arrays.stream(panel.getComponents())
                 .filter(c -> c instanceof javax.swing.JTextField && name.equals(c.getAccessibleContext().getAccessibleName()))
-                .map(c -> ((javax.swing.JTextField) c).getText()).findFirst().orElseThrow()).toList();
+                .map(c -> (javax.swing.JTextField) c).findFirst().orElseThrow();
+    }
+
+    @Test
+    void keepsScoresSetByHand() {
+        DiaryForm.Field notice = DiaryForm.Field.NOTICE_SCORE, hike = DiaryForm.Field.HIKE_SCORE;
+        LocalDate date = LocalDate.of(2026, 5, 9);
+        List<DiaryForm.Field> edits = new ArrayList<>();
+        FormPanel panel = new FormPanel(edits::add, () -> {});
+        panel.show(date, DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 공지 근교 관악산"), List.of(), true);
+        panel.showScores(date, new int[] {10, 20});
+        assertEquals("", panel.form().get(notice) + panel.form().get(hike), "계산한 점수는 저장하지 않는다");
+        assertEquals(List.of(), edits, "보기만 해서는 고친 것이 아니다");
+
+        input(panel, "공지점수").setText("3");
+        assertTrue(edits.contains(notice));
+        panel.showScores(date, new int[] {10, 20});
+        assertEquals(List.of("3", "1", "13", "21"), scores(panel));
+        assertEquals("3", panel.form().get(notice));
+        input(panel, "운동명").setText("행산 공지 해외원정 후지산");
+        panel.showScores(date, new int[] {10, 20});
+        assertEquals(List.of("3", "2", "13", "22"), scores(panel), "고치지 않은 점수만 따라 바뀐다");
+
+        DiaryForm saved = DiaryForm.read(panel.form().write());
+        assertEquals(3, saved.noticeScore());
+        assertEquals(2, saved.hikeScore(date));
+        panel.show(date, DiaryForm.EMPTY, List.of(), true);
+        assertEquals("", panel.form().get(notice), "다른 일지로 옮겨 가지 않는다");
+        panel.show(date, saved, List.of(), true);
+        panel.showScores(date, new int[] {10, 20});
+        assertEquals(List.of("3", "2", "13", "22"), scores(panel));
+
+        input(panel, "공지점수").setText("");
+        panel.showScores(date, new int[] {10, 20});
+        assertEquals(List.of("2", "2", "12", "22"), scores(panel), "지우면 다시 계산한다");
+        assertEquals("", panel.form().get(notice));
+        input(panel, "산행점수").setText("0");
+        assertEquals(0, panel.form().hikeScore(date), "0점으로도 고칠 수 있다");
+        input(panel, "산행점수").setText("한점");
+        assertTrue(panel.form().invalid(hike));
+        assertEquals(2, panel.form().hikeScore(date), "수가 아니면 계산한 점수로 센다");
+    }
+
+    @Test
+    void carriesScoresSetByHandThroughExcel(@TempDir Path temp) throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("a")), other = new DiaryStore(temp.resolve("b"));
+        LocalDate date = LocalDate.of(2026, 5, 9);
+        DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 공지 근교 관악산").with(DiaryForm.Field.NOTICE_SCORE, "3").with(DiaryForm.Field.HIKE_SCORE, "0");
+        store.addJournal(date, "글", form);
+        store.addJournal(date.plusDays(1), "글", DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "행산 공지 근교 청계산"));
+        Path file = temp.resolve("a.xlsx");
+        ExcelDiary.write(store, d -> true, file);
+        assertEquals(2, ExcelDiary.plan(store, file).same());
+        ExcelDiary.apply(other, ExcelDiary.plan(other, file), false);
+        assertEquals(form, other.journals(date).get(0).form());
+        assertEquals("", other.journals(date.plusDays(1)).get(0).form().get(DiaryForm.Field.NOTICE_SCORE));
+
+        ExcelLog.since(store, 2026, file);
+        ExcelFile.Sheet club = ExcelFile.read(file).sheets().get(1);
+        assertEquals(List.of("3", "3"), cells(club, 2, 3, 5));
+        assertEquals(List.of("0"), cells(club, 2, 1, 2));
+        assertEquals(List.of("1", "4"), cells(club, 3, 3, 5), "고친 점수에서 이어 쌓인다");
+        assertEquals(List.of("1"), cells(club, 3, 1, 2));
     }
 
     @Test

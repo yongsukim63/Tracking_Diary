@@ -389,11 +389,11 @@ final class MainFrame extends JFrame {
             DiaryForm form = store.readForm(date, file);
             String text = store.readText(date, file);
             diary.showText(date, text, true);
-            diary.showForm(form.orDefaults(text), shoeNames());
+            diary.showForm(selected, form.orDefaults(text), shoeNames());
             diary.setStatus("");
         } catch (IOException e) {
             diary.showText(date, "", false); // 읽지 못한 일기를 빈 내용으로 덮어쓰지 않게 막는다.
-            diary.showForm(DiaryForm.EMPTY, List.of());
+            diary.showForm(selected, DiaryForm.EMPTY, List.of());
             diary.setStatus("일기를 읽지 못했습니다: " + e.getMessage());
         }
         if (!YearMonth.from(date).equals(loadedMonth)) {
@@ -674,7 +674,7 @@ final class MainFrame extends JFrame {
                         continue;
                     }
                     DiaryForm written = diary.form(); // 먼저 적어 둔 값은 GPX 값으로 바꾸지 않는다.
-                    diary.showForm(written.fill(DiaryWriter.form(i.summary, i.zone)), shoeNames());
+                    diary.showForm(selected, written.fill(DiaryWriter.form(i.summary, i.zone)), shoeNames());
                     if (DiaryWriter.hasForm(diary.text())) edited(); // 이미 쓴 산행기에는 초안을 덧붙이지 않고 빈칸만 채운다.
                     else diary.append(DiaryWriter.syncAll(DiaryWriter.draft(i.summary, i.date, i.zone), written));
                     save();
@@ -1175,7 +1175,7 @@ final class MainFrame extends JFrame {
         DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
         TrackSummary route = record.route() == null ? null : record.route().summary();
         DiaryForm written = diary.form();
-        diary.showForm(written.fill(DiaryWriter.form(record.places(), route)), shoeNames());
+        diary.showForm(selected, written.fill(DiaryWriter.form(record.places(), route)), shoeNames());
         diary.append(DiaryWriter.syncAll(DiaryWriter.template(selected, record.places(), route), written));
     }
 

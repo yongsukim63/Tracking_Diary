@@ -35,15 +35,20 @@ import javax.swing.text.JTextComponent;
 /** 운동일지 엑셀과 같은 입력칸. */
 final class FormPanel extends JPanel {
     private final Map<Field, JTextComponent> texts = new EnumMap<>(Field.class);
+    private static final List<Field> SCORES = List.of(Field.NOTICE_SCORE, Field.HIKE_SCORE);
+    /** 점수 칸에 마지막으로 계산해 넣은 점수. 칸의 값이 이와 같으면 직접 고치지 않은 것이다. */
+    private final Map<Field, String> counted = new EnumMap<>(Field.class);
+    private LocalDate date = LocalDate.now();
     /** 계산해 보여 주기만 하는 칸. */
-    private final JTextField noticeScore = new JTextField(), hikeScore = new JTextField(),
-            noticeTotal = new JTextField(), hikeTotal = new JTextField();
+    private final JTextField noticeTotal = new JTextField(), hikeTotal = new JTextField();
     private final JComboBox<String> shoes = new JComboBox<>();
     /** 소속, 공지, 공지종류를 마지막으로 맞춘 운동명. */
     private DiaryForm named = DiaryForm.EMPTY;
     private final Consumer<Field> onEdit;
     private final List<JComponent> inputs = new ArrayList<>();
     private boolean loading;
+    /** 지금 글이 바뀌고 있는 칸. 바뀌는 도중에는 그 칸을 다시 채울 수 없다. */
+    private Field editing;
 
     /** @param onEdit 사용자가 고친 칸으로 부른다.
      *  @param onManageShoes 신발 목록을 열 때 부른다. */
@@ -77,10 +82,10 @@ final class FormPanel extends JPanel {
         choice(Field.NOTICE, DiaryForm.NOTICES, 8, 2);
         choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 9, 0);
         choice(Field.FEATURE, DiaryForm.FEATURES, 9, 2);
-        score("공지점수", noticeScore, 10, 0, "이번 산행의 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
-        score("산행점수", hikeScore, 10, 2, "이번 산행의 산행점수입니다. 행산 산행 1점, 해외원정 2점(2024년부터), 정기산행은 1점 추가");
-        score("총공지점수", noticeTotal, 11, 0, "이 일지까지 쌓인 행산 공지점수입니다");
-        score("총산행점수", hikeTotal, 11, 2, "이 일지까지 쌓인 행산 산행점수입니다");
+        score(Field.NOTICE_SCORE, 0, "이번 산행의 공지점수입니다. 행산 공지 1점, 해외원정·교육산행 공지 2점, 공지가 아닌 교육산행 1점");
+        score(Field.HIKE_SCORE, 2, "이번 산행의 산행점수입니다. 행산 산행 1점, 해외원정 2점(2024년부터), 정기산행은 1점 추가");
+        total("총공지점수", noticeTotal, 11, 0, "이 일지까지 쌓인 행산 공지점수입니다");
+        total("총산행점수", hikeTotal, 11, 2, "이 일지까지 쌓인 행산 산행점수입니다");
         remark(12);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 적으면 따라 채워지고, 여기서 고르면 운동명에도 들어갑니다");
@@ -92,7 +97,35 @@ final class FormPanel extends JPanel {
                 GridBagConstraints.HORIZONTAL, new Insets(2, column == 0 ? 0 : 6, 2, 0), 0, 0);
     }
 
-    private void score(String name, JTextField output, int row, int column, String help) {
+    /** 계산해 채우지만 직접 고칠 수도 있는 점수 칸. */
+    private void score(Field field, int column, String help) {
+        JTextField input = text(field, 10, column, 1);
+        input.setToolTipText("<html>" + help + ".<br>회칙이 다르면 직접 고칠 수 있습니다. 고친 점수는 굵게 나오고, 지우면 다시 자동으로 계산합니다</html>");
+        input.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                countScores();
+            }
+        });
+    }
+
+    /** 계산한 점수를 다시 채운다. 직접 고친 점수와 지금 비워 둔 채 적고 있는 칸은 그대로 둔다. */
+    private void countScores() {
+        DiaryForm form = form();
+        boolean outer = loading;
+        loading = true;
+        for (Field field : SCORES) {
+            JTextComponent input = texts.get(field);
+            String now = String.valueOf(field == Field.NOTICE_SCORE ? form.countedNotice() : form.countedHike(date));
+            boolean auto = input.getText().isBlank() ? !input.isFocusOwner() : input.getText().equals(counted.get(field));
+            counted.put(field, now);
+            if (auto && field != editing && !input.getText().equals(now)) input.setText(now);
+        }
+        loading = outer;
+        showState();
+    }
+
+    private void total(String name, JTextField output, int row, int column, String help) {
         output.setEditable(false);
         output.setFocusable(false);
         output.setDropTarget(null);
@@ -103,10 +136,10 @@ final class FormPanel extends JPanel {
     /** 이 일지의 점수와 이 일지까지 쌓인 점수를 보여 준다. 쌓인 점수는 아직 세지 못했으면 비운다.
      *  @param before 앞의 일지까지 쌓인 공지점수와 산행점수. 모르면 null */
     void showScores(LocalDate date, int[] before) {
+        this.date = date;
+        countScores();
         DiaryForm form = form();
         int notice = form.noticeScore(), hike = form.hikeScore(date);
-        noticeScore.setText(String.valueOf(notice));
-        hikeScore.setText(String.valueOf(hike));
         noticeTotal.setText(before == null ? "" : String.valueOf(before[0] + notice));
         hikeTotal.setText(before == null ? "" : String.valueOf(before[1] + hike));
     }
@@ -197,9 +230,18 @@ final class FormPanel extends JPanel {
 
     private void changed(Field field) {
         if (loading) return;
+        editing = field;
+        try {
+            follow(field);
+        } finally {
+            editing = null;
+        }
+    }
+
+    private void follow(Field field) {
         if (field == Field.NAME) followName();
         if (DiaryForm.DERIVED.contains(field)) putInName(field);
-        showState();
+        countScores();
         onEdit.accept(field);
     }
 
@@ -234,17 +276,20 @@ final class FormPanel extends JPanel {
     private void showState() {
         DiaryForm form = form();
         texts.forEach((field, input) -> input.setForeground(form.invalid(field) ? Theme.SUNDAY : Theme.TEXT));
+        for (Field field : SCORES) texts.get(field).setFont(Theme.font(form.get(field).isEmpty() ? Font.PLAIN : Font.BOLD, 13));
     }
 
     DiaryForm form() {
         Map<Field, String> values = new EnumMap<>(Field.class);
-        texts.forEach((field, input) -> values.put(field, input.getText()));
+        texts.forEach((field, input) -> values.put(field, input.getText().strip().equals(counted.get(field)) ? "" : input.getText()));
         values.put(Field.SHOES, shoes.getSelectedItem() == null ? "" : shoes.getSelectedItem().toString());
         return new DiaryForm(values).withoutDerived();
     }
 
-    void show(DiaryForm form, List<String> shoeNames, boolean editable) {
+    void show(LocalDate date, DiaryForm form, List<String> shoeNames, boolean editable) {
         loading = true;
+        this.date = date;
+        counted.clear();
         texts.forEach((field, input) -> {
             if (input.getText().equals(form.shown(field))) return;
             input.setText(form.shown(field));
@@ -253,6 +298,10 @@ final class FormPanel extends JPanel {
         named = form;
         setShoes(shoeNames, form.get(Field.SHOES));
         inputs.forEach(input -> input.setEnabled(editable));
+        // 새로 보여 준 일지의 빈 점수 칸은 커서가 있어도 채운다.
+        counted.put(Field.NOTICE_SCORE, String.valueOf(form.countedNotice()));
+        counted.put(Field.HIKE_SCORE, String.valueOf(form.countedHike(date)));
+        for (Field field : SCORES) if (form.get(field).isEmpty()) texts.get(field).setText(counted.get(field));
         loading = false;
         showState();
     }
