@@ -65,12 +65,12 @@ final class FormPanel extends JPanel {
             if (!loading) onEdit.accept(Field.SHOES);
         });
         text(Field.HEART, 5, 0, 1);
-        choice(Field.FEATURE, DiaryForm.FEATURES, 5, 2);
         place(Field.SHOES, shoes, 6, 0, 2);
         add(manage, at(6, 3, 1, 0));
         choice(Field.CLUB, DiaryForm.CLUBS, 7, 0);
         choice(Field.NOTICE, DiaryForm.NOTICES, 7, 2);
         choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 8, 0);
+        choice(Field.FEATURE, DiaryForm.FEATURES, 8, 2);
         remark(9);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 따라 채워지며, 직접 고칠 수도 있습니다");

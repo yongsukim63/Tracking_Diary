@@ -65,7 +65,7 @@ final class MainFrame extends JFrame {
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
     private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack,
             this::matchTime, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes,
-            this::openBlog, new DiaryPanel.VideoActions(this::chooseVideos, this::playVideo, this::copyVideo, this::removeVideo));
+            this::openBlog, new DiaryPanel.VideoActions(this::makeDiaryVideo, this::chooseVideos, this::playVideo, this::copyVideo, this::removeVideo));
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final MapPanel map;
@@ -86,7 +86,7 @@ final class MainFrame extends JFrame {
     private boolean dirty;
     private BlogDialog blog;
     private Me me;
-    private final AvatarView meAvatar = new AvatarView(36, null);
+    private final AvatarView meAvatar = new AvatarView(36, null, true);
     private final JLabel meName = new JLabel();
 
     MainFrame(DiaryStore store) {
@@ -166,7 +166,7 @@ final class MainFrame extends JFrame {
         view.add(meName, BorderLayout.CENTER);
         meName.putClientProperty("html.disable", true);
         meName.setFont(Theme.font(Font.BOLD, 14));
-        view.setToolTipText("내 설정: 프로필 사진과 닉네임을 바꿉니다");
+        view.setToolTipText("누르면 프로필 사진과 닉네임을 넣거나 바꿉니다");
         view.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         view.addMouseListener(new MouseAdapter() {
             @Override
@@ -179,13 +179,12 @@ final class MainFrame extends JFrame {
     }
 
     private void showMe() {
-        boolean named = !me.name().isEmpty();
         meAvatar.show(me.avatar());
-        meName.setText(named ? me.name() : "내 설정");
-        meName.setForeground(named ? Theme.TEXT : Theme.MUTED);
+        meName.setText(me.name());
+        meName.setForeground(Theme.TEXT);
         meName.setPreferredSize(null);
         Dimension size = meName.getPreferredSize();
-        meName.setPreferredSize(new Dimension(Math.min(90, size.width), size.height)); // 긴 닉네임은 줄여서 보여 준다.
+        meName.setPreferredSize(new Dimension(me.name().isEmpty() ? 60 : Math.min(90, size.width), Math.max(20, size.height))); // 긴 닉네임은 줄이고, 없으면 누를 자리를 비워 둔다.
         meName.revalidate();
     }
 
@@ -1038,6 +1037,25 @@ final class MainFrame extends JFrame {
     }
 
     /** 지도에 띄운 경로로 영상을 만든다. */
+    /** 고른 일지의 경로로 영상을 만든다. GPX 없는 일지면 위치를 이은 경로, 그것도 없으면 그날 경로를 모두 쓴다. */
+    private void makeDiaryVideo() {
+        DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
+        boolean routed = track == null && record.route() != null && record.route().summary() != null;
+        List<Path> files = routed ? List.of(record.route().file()) : record.tracks().stream().filter(t -> t.summary() != null)
+                .map(DiaryStore.Track::file).filter(f -> track == null || DiaryStore.isNote(track) || f.equals(track)).toList();
+        if (files.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "이 날짜에는 따라갈 경로가 없습니다.\nGPX를 불러오거나, '지도에서 위치 찍기'로 두 곳 이상 찍고 '경로 만들기'를 해 주세요.",
+                    "영상 만들기", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (!save()) return;
+        busy("경로를 읽는 중…", () -> {
+            List<TrackPath> paths = new ArrayList<>();
+            for (Path file : files) paths.add(GpxAnalyzer.readPath(file));
+            return paths;
+        }, this::makeVideo);
+    }
+
     private void makeVideo(List<TrackPath> paths) {
         DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
         String name = diary.form().get(DiaryForm.Field.NAME);

@@ -83,7 +83,7 @@ final class DiaryPanel extends JPanel {
     private boolean loading;
 
     /** 영상 줄의 단추가 하는 일. */
-    record VideoActions(Runnable add, Consumer<Path> play, Consumer<Path> copy, Consumer<Path> remove) {}
+    record VideoActions(Runnable make, Runnable add, Consumer<Path> play, Consumer<Path> copy, Consumer<Path> remove) {}
 
     /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
     DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove,
@@ -407,13 +407,21 @@ final class DiaryPanel extends JPanel {
         label.setForeground(Theme.MUTED);
         JButton add = new JButton("영상 추가");
         add.setFont(Theme.font(Font.PLAIN, 12));
-        add.setToolTipText("구글어스나 휴대폰으로 만든 영상을 이 날짜에 넣습니다. 경로 영상은 지도 화면의 '영상 만들기'로 만듭니다");
+        add.setToolTipText("구글어스나 휴대폰으로 만든 영상을 이 날짜에 넣습니다");
         add.addActionListener(e -> videoActions.add.run());
+        JButton make = new JButton("영상 만들기");
+        make.setFont(Theme.font(Font.PLAIN, 12));
+        make.setToolTipText("프로필 사진이 이 일지의 경로를 따라가는 영상을 만듭니다");
+        make.addActionListener(e -> videoActions.make.run());
+        JPanel buttons = new JPanel(new BorderLayout(6, 0));
+        buttons.setOpaque(false);
+        buttons.add(make, BorderLayout.CENTER);
+        buttons.add(add, BorderLayout.EAST);
         JPanel row = new JPanel(new BorderLayout(8, 0));
         row.setOpaque(false);
         row.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
         row.add(label, BorderLayout.CENTER);
-        row.add(add, BorderLayout.EAST);
+        row.add(buttons, BorderLayout.EAST);
         return row;
     }
 

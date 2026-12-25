@@ -200,6 +200,7 @@ final class MapPanel extends JPanel {
         map.replaceTracks(all);
         profile.setTracks(all);
         profile.setVisible(!all.isEmpty());
+        videoButton.setVisible(!all.isEmpty());
         revalidate();
     }
 
