@@ -545,7 +545,7 @@ final class MainFrame extends JFrame {
         dirty = false;
         records.put(selected, records.getOrDefault(selected, DayRecord.EMPTY).withDiary(track, text, form));
         if (scoring) loadScores(); // 세는 동안 바뀐 일지가 빠지지 않게 다시 센다.
-        else if (scores != null) scores.put(selected, score(records.get(selected).journals().stream().map(DiaryStore.Track::form).toList()));
+        else if (scores != null) scores.put(selected, score(selected, records.get(selected).journals().stream().map(DiaryStore.Track::form).toList()));
         calendar.show(selected, records);
         diary.setStatus("저장됨");
         return true;
