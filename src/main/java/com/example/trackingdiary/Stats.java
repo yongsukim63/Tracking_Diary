@@ -11,7 +11,9 @@ import java.util.List;
 /** 일지를 모아 기간별 운동량을 계산한다. */
 final class Stats {
     enum Unit {
-        DAY("일별"), WEEK("주별"), MONTH("월별");
+        DAY("일별"), WEEK("주별"), MONTH("월별"),
+        /** 날짜가 아니라 소속으로 묶는다. */
+        CLUB("소속별");
 
         final String label;
 
@@ -25,6 +27,7 @@ final class Stats {
                 case DAY -> date;
                 case WEEK -> date.minusDays(date.getDayOfWeek().getValue() % 7);
                 case MONTH -> date.withDayOfMonth(1);
+                case CLUB -> throw new IllegalStateException();
             };
         }
 
@@ -33,17 +36,20 @@ final class Stats {
                 case DAY -> start.plusDays(1);
                 case WEEK -> start.plusWeeks(1);
                 case MONTH -> start.plusMonths(1);
+                case CLUB -> throw new IllegalStateException();
             };
         }
     }
 
-    /** 일지 한 건의 운동. 적지 않은 거리와 시간은 0이다. */
-    record Entry(LocalDate date, String type, double km, Duration time) {}
+    static final String NO_CLUB = "소속 없음";
 
-    /** 한 구간의 합계. from과 to는 고른 기간 밖을 뺀 첫날과 끝날이다. */
-    record Bucket(LocalDate from, LocalDate to, double km, Duration time, int count) {
+    /** 일지 한 건의 운동. 적지 않은 거리와 시간은 0이다. */
+    record Entry(LocalDate date, String type, String club, double km, Duration time) {}
+
+    /** 한 구간의 합계. from과 to는 고른 기간 밖을 뺀 첫날과 끝날이고, name은 소속으로 묶었을 때만 있다. */
+    record Bucket(String name, LocalDate from, LocalDate to, double km, Duration time, int count) {
         Bucket plus(Entry e) {
-            return new Bucket(from, to, km + e.km, time.plus(e.time), count + 1);
+            return new Bucket(name, from, to, km + e.km, time.plus(e.time), count + 1);
         }
     }
 
@@ -74,17 +80,60 @@ final class Stats {
                 : measured != null ? measured.elapsed() : Duration.ZERO;
         String type = form.get(Field.TYPE);
         if (type.isEmpty() && measured != null && measured.activity() != Activity.UNKNOWN) type = measured.activity().label;
-        if (km > 0 || !time.isZero() || !type.isEmpty()) to.add(new Entry(date, type, km, time));
+        if (km > 0 || !time.isZero() || !type.isEmpty()) {
+            String club = form.shown(Field.CLUB);
+            to.add(new Entry(date, type, club.isEmpty() ? NO_CLUB : club, km, time));
+        }
+    }
+
+    private static List<Bucket> byClub(List<Entry> entries, LocalDate from, LocalDate to) {
+        java.util.Map<String, Bucket> clubs = new java.util.TreeMap<>();
+        for (Entry e : entries) {
+            if (e.date.isBefore(from) || e.date.isAfter(to)) continue;
+            clubs.put(e.club, clubs.getOrDefault(e.club, new Bucket(e.club, from, to, 0, Duration.ZERO, 0)).plus(e));
+        }
+        return new ArrayList<>(clubs.values());
+    }
+
+    /** 값의 흐름에 가장 가까운 직선. 가로축은 순서(0, 1, 2…)다.
+     *  @param slope 한 구간에 늘어나는 양 */
+    record Trend(double start, double slope) {
+        double at(double index) {
+            return start + slope * index;
+        }
+    }
+
+    /** 최소제곱법으로 구한 추세선. 기간 끝에 걸리거나 아직 끝나지 않은 구간은 값이 작게 나오므로 뺀다.
+     *  @return 쓸 수 있는 구간이 셋보다 적으면 null */
+    static Trend trend(List<Bucket> buckets, Unit unit, LocalDate today, java.util.function.ToDoubleFunction<Bucket> value) {
+        if (unit == Unit.CLUB) return null;
+        int n = 0;
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (int i = 0; i < buckets.size(); i++) {
+            Bucket b = buckets.get(i);
+            LocalDate start = unit.start(b.from);
+            if (!start.equals(b.from) || !unit.next(start).minusDays(1).equals(b.to) || !b.to.isBefore(today)) continue;
+            double y = value.applyAsDouble(b);
+            n++;
+            sx += i;
+            sy += y;
+            sxx += (double) i * i;
+            sxy += i * y;
+        }
+        if (n < 3) return null;
+        double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+        return new Trend((sy - slope * sx) / n, slope);
     }
 
     /** 기간을 구간으로 나눈다. 운동하지 않은 구간도 0으로 넣는다. */
     static List<Bucket> group(List<Entry> entries, LocalDate from, LocalDate to, Unit unit) {
+        if (unit == Unit.CLUB) return byClub(entries, from, to);
         List<Bucket> result = new ArrayList<>();
         java.util.Map<LocalDate, Integer> index = new java.util.HashMap<>();
         for (LocalDate start = unit.start(from); !start.isAfter(to); start = unit.next(start)) {
             LocalDate last = unit.next(start).minusDays(1);
             index.put(start, result.size());
-            result.add(new Bucket(start.isBefore(from) ? from : start, last.isAfter(to) ? to : last, 0, Duration.ZERO, 0));
+            result.add(new Bucket(null, start.isBefore(from) ? from : start, last.isAfter(to) ? to : last, 0, Duration.ZERO, 0));
         }
         for (Entry e : entries) {
             if (e.date.isBefore(from) || e.date.isAfter(to)) continue;

@@ -21,6 +21,11 @@ enum MapSource {
             List.of(Credit.OSM, new Credit("SRTM", "https://www.earthdata.nasa.gov/data/instruments/srtm"),
                     new Credit("지도 표현: © OpenTopoMap", "https://opentopomap.org"),
                     new Credit("CC-BY-SA", "https://creativecommons.org/licenses/by-sa/3.0/"))),
+    /** 뒤에 나온 판은 비상업용이라, 어디에나 올릴 수 있는 2016년 판(CC BY 4.0)을 쓴다. 지명은 OpenFreeMap에서 가져와 얹는다. */
+    SATELLITE("위성사진", "Sentinel-2 위성사진, 크게 확대하면 흐려짐",
+            "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg", false, false, 14,
+            List.of(new Credit("Sentinel-2 cloudless – s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
+                    "https://s2maps.eu"), new Credit("OpenFreeMap", "https://openfreemap.org"), Credit.OPENMAPTILES, Credit.OSM)),
     /** 내려받지 않고 {@link OfflineMap}이 그린다. */
     MAPSFORGE("Mapsforge", "", "", false, false, 0,
             List.of(new Credit("Mapsforge", "https://github.com/mapsforge/mapsforge"), Credit.OSM)),
@@ -40,7 +45,7 @@ enum MapSource {
     }
 
     /** 인터넷에서 받아 바탕에 까는 지도. */
-    static final List<MapSource> BASES = List.of(OPENFREEMAP, OPENSTREETMAP, VERSATILES, OSM_US, OPENTOPOMAP);
+    static final List<MapSource> BASES = List.of(OPENFREEMAP, OPENSTREETMAP, VERSATILES, OSM_US, OPENTOPOMAP, SATELLITE);
 
     final String label;
     final String description;
@@ -55,7 +60,7 @@ enum MapSource {
 
     /** 글자와 등고선까지 다 그려진 그림인지. */
     boolean raster() {
-        return this == OPENTOPOMAP || this == MAPSFORGE;
+        return this == OPENTOPOMAP || this == SATELLITE || this == MAPSFORGE;
     }
 
     MapSource(String label, String description, String url, boolean indexed, boolean shortbread, int maxZoom,

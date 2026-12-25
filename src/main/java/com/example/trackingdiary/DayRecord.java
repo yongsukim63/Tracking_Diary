@@ -13,9 +13,10 @@ import java.util.Objects;
  * @param route  그 위치를 길로 이은 경로. 없으면 null
  * @param form   하루 일기의 입력칸
  * @param notes  GPX 없이 쓴 일지 가운데 하루 일기 다음의 것들
+ * @param videos 그날 만든 경로 영상
  */
 record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, List<TrackPath.Place> places,
-                 DiaryStore.Track route, DiaryForm form, List<DiaryStore.Track> notes) {
+                 DiaryStore.Track route, DiaryForm form, List<DiaryStore.Track> notes, List<Path> videos) {
     static final DayRecord EMPTY = new DayRecord("", List.of(), List.of());
 
     DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos) {
@@ -29,7 +30,7 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
 
     DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, List<TrackPath.Place> places,
               DiaryStore.Track route, DiaryForm form) {
-        this(text, tracks, photos, places, route, form, List.of());
+        this(text, tracks, photos, places, route, form, List.of(), List.of());
     }
 
     /** 가져온 경로와 위치를 이은 경로. */
@@ -62,9 +63,9 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
 
     /** 일지 하나만 바꾼 기록. track이 null이면 하루 일기를 바꾼다. */
     DayRecord withDiary(Path track, String newText, DiaryForm newForm) {
-        if (track == null) return new DayRecord(newText, tracks, photos, places, route, newForm, notes);
+        if (track == null) return new DayRecord(newText, tracks, photos, places, route, newForm, notes, videos);
         return new DayRecord(text, replace(tracks, track, newText, newForm), photos, places, route, form,
-                replace(notes, track, newText, newForm));
+                replace(notes, track, newText, newForm), videos);
     }
 
     private static List<DiaryStore.Track> replace(List<DiaryStore.Track> diaries, Path file, String newText, DiaryForm newForm) {
@@ -72,7 +73,7 @@ record DayRecord(String text, List<DiaryStore.Track> tracks, List<Path> photos, 
     }
 
     DayRecord withPlaces(List<TrackPath.Place> newPlaces, DiaryStore.Track newRoute) {
-        return new DayRecord(text, tracks, photos, newPlaces, newRoute, form, notes);
+        return new DayRecord(text, tracks, photos, newPlaces, newRoute, form, notes, videos);
     }
 
     /** 달력 칸에 보여 줄 제목. 일지가 여럿이면 첫 제목 뒤에 나머지 수를 붙인다. */

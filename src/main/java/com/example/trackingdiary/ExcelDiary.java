@@ -36,15 +36,16 @@ final class ExcelDiary {
      *
      * @param same    이미 같은 내용이 있는 줄 수
      * @param undated 내용은 있지만 날짜를 읽지 못한 줄 수
+     * @param copies  엑셀과 모든 내용이 똑같은 GPX 없는 일지. 기록 없이 가져온 일지를 찾을 때 쓴다.
      */
-    record Plan(List<Row> added, List<Change> changed, int same, int undated) {}
+    record Plan(List<Row> added, List<Change> changed, int same, int undated, List<ImportLog.Entry> copies) {}
 
     /** @param cut 엑셀 칸의 한도를 넘어 뒷부분을 자른 글의 수 */
     record Exported(int count, int cut) {}
 
     private static final List<String> HEADERS = List.of("날짜", "운동명", "장소", "날씨", "시작(시:분)", "종료(시:분:초)",
-            "훈련종류", "거리(km)", "체중(kg)", "심박수", "훈련내용", "소속", "공지", "공지내용", "특징", "신발");
-    private static final int[] WIDTHS = {12, 38, 26, 9, 11, 14, 10, 9, 9, 8, 50, 9, 9, 10, 9, 26};
+            "훈련종류", "거리(km)", "체중(kg)", "심박수", "훈련내용", "소속", "공지", "공지종류", "특징", "신발", "특이사항");
+    private static final int[] WIDTHS = {12, 38, 26, 9, 11, 14, 10, 9, 9, 8, 50, 9, 9, 10, 9, 26, 40};
     private static final Pattern DATE = Pattern.compile("(\\d{4})\\s*[-./년]\\s*(\\d{1,2})\\s*[-./월]\\s*(\\d{1,2}).*");
     private static final Pattern SHOES = Pattern.compile("(?m)^▶\\s*신\\s*발\\s*:(.*)$");
     private static final List<Field> NUMBERS = List.of(Field.DISTANCE, Field.WEIGHT, Field.HEART);
@@ -85,6 +86,8 @@ final class ExcelDiary {
         for (Field field : DiaryForm.DERIVED) cells.add(Cell.text(f.shown(field)));
         cells.add(cell(f, Field.FEATURE));
         cells.add(cell(f, Field.SHOES));
+        String remark = f.get(Field.REMARK);
+        cells.add(Cell.text(remark.substring(0, Math.min(remark.length(), ExcelFile.MAX_TEXT))));
         return cells;
     }
 
@@ -125,6 +128,7 @@ final class ExcelDiary {
 
         List<Row> added = new ArrayList<>();
         List<Change> changed = new ArrayList<>();
+        List<ImportLog.Entry> copies = new ArrayList<>();
         int same = 0;
         Map<LocalDate, List<DiaryStore.Track>> existing = new HashMap<>();
         for (Row row : rows) {
@@ -140,10 +144,18 @@ final class ExcelDiary {
             day.remove(old);
             boolean equal = tidy(merged(row, old)).equals(tidy(old.form()))
                     && (row.text.isBlank() || lines(row.text).equals(lines(old.text())));
-            if (equal) same++;
-            else changed.add(new Change(row, old));
+            if (!equal) {
+                changed.add(new Change(row, old));
+                continue;
+            }
+            same++;
+            // 엑셀에 없는 내용을 더 적어 둔 일지는 똑같은 것으로 보지 않는다.
+            if (old.summary() == null && (old.file() == null || DiaryStore.isNote(old.file()))
+                    && tidy(row.form).equals(tidy(old.form())) && lines(row.text).equals(lines(old.text()))) {
+                copies.add(ImportLog.Entry.of(row.date, old.file(), old.text(), old.form(), null));
+            }
         }
-        return new Plan(added, changed, same, undated);
+        return new Plan(added, changed, same, undated, copies);
     }
 
     /** 엑셀의 빈칸은 원래 일지의 값을 남긴다. */
@@ -151,17 +163,34 @@ final class ExcelDiary {
         return row.form.fill(old.form());
     }
 
-    /** @return 새로 만든 일지 가운데 가장 늦은 날짜. 새 일지가 없으면 null */
+    /** 일지와 신발을 저장하고, 취소할 수 있게 기록을 남긴다.
+     *  @return 새로 만든 일지 가운데 가장 늦은 날짜. 새 일지가 없으면 null */
     static LocalDate apply(DiaryStore store, Plan plan, boolean replace) throws IOException {
+        ImportLog log = new ImportLog();
+        try {
+            LocalDate last = apply(store, plan, replace, log);
+            log.shoes.addAll(new ShoeStore(store.root()).addMissing(shoes(plan, replace)));
+            return last;
+        } finally {
+            log.save(store.root()); // 도중에 실패해도 그때까지 넣은 일지는 취소할 수 있게 한다.
+        }
+    }
+
+    private static LocalDate apply(DiaryStore store, Plan plan, boolean replace, ImportLog log) throws IOException {
         LocalDate last = null;
         for (Row row : plan.added) {
-            store.addJournal(row.date, row.text, row.form);
+            Path file = store.addJournal(row.date, row.text, row.form);
+            log.entries.add(ImportLog.Entry.of(row.date, file, row.text, row.form, null));
             if (last == null || row.date.isAfter(last)) last = row.date;
         }
         if (!replace) return last;
         for (Change c : plan.changed) {
-            if (!c.row.text.isBlank()) store.writeText(c.row.date, c.old.file(), c.row.text);
-            store.writeForm(c.row.date, c.old.file(), merged(c.row, c.old));
+            String text = c.row.text.isBlank() ? c.old.text() : c.row.text;
+            DiaryForm form = merged(c.row, c.old);
+            log.entries.add(ImportLog.Entry.of(c.row.date, c.old.file(), text, form,
+                    new ImportLog.Old(c.old.text(), c.old.form())));
+            store.writeText(c.row.date, c.old.file(), text);
+            store.writeForm(c.row.date, c.old.file(), form);
         }
         return last;
     }
@@ -195,7 +224,7 @@ final class ExcelDiary {
         return new DiaryForm(values);
     }
 
-    private static String lines(String text) {
+    static String lines(String text) {
         return String.join("\n", text.lines().map(String::stripTrailing).toList()).strip();
     }
 
@@ -226,16 +255,17 @@ final class ExcelDiary {
                 case "심박수" -> form = form.with(Field.HEART, number(cell) == 0 ? "" : word(cell)); // 재지 않은 날은 0이다.
                 case "소속" -> form = form.with(Field.CLUB, word(cell));
                 case "공지" -> form = form.with(Field.NOTICE, word(cell));
-                case "공지내용" -> form = form.with(Field.NOTICE_KIND, word(cell));
+                case "공지종류", "공지내용" -> form = form.with(Field.NOTICE_KIND, word(cell));
                 case "특징" -> form = form.with(Field.FEATURE, word(cell));
                 case "신발" -> form = form.with(Field.SHOES, word(cell));
+                case "특이사항" -> form = form.with(Field.REMARK, cell.value());
                 case "운동내용", "훈련내용" -> text = cell.value().replace("\r\n", "\n").replace('\r', '\n');
                 default -> { }
             }
         }
         // 날씨나 체중만 미리 채워 둔 줄은 아직 쓰지 않은 일지다.
         DiaryForm filled = form;
-        boolean written = !text.isBlank() || List.of(Field.NAME, Field.PLACE, Field.START, Field.TYPE, Field.DISTANCE)
+        boolean written = !text.isBlank() || List.of(Field.NAME, Field.PLACE, Field.START, Field.TYPE, Field.DISTANCE, Field.REMARK)
                 .stream().anyMatch(field -> !filled.get(field).isEmpty());
         if (!written) return null;
         Matcher shoes = SHOES.matcher(text);

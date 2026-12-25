@@ -16,7 +16,9 @@ record DiaryForm(Map<Field, String> values) {
     enum Field {
         NAME("운동명"), PLACE("장소"), WEATHER("날씨"), START("시작"), END("종료"), TYPE("훈련종류"),
         DISTANCE("거리(km)"), WEIGHT("체중(kg)"), HEART("심박수"), SHOES("신발"), FEATURE("특징"),
-        CLUB("소속"), NOTICE("공지"), NOTICE_KIND("공지내용");
+        CLUB("소속"), NOTICE("공지"), NOTICE_KIND("공지종류"),
+        /** 여러 줄로 적을 수 있는 유일한 칸. */
+        REMARK("특이사항");
 
         final String label;
 
@@ -42,7 +44,9 @@ record DiaryForm(Map<Field, String> values) {
     DiaryForm {
         Map<Field, String> kept = new EnumMap<>(Field.class);
         values.forEach((field, value) -> {
-            String clean = value.replaceAll("[\u200B\uFEFF]", "").replaceAll("\\s+", " ").strip();
+            String clean = value.replaceAll("[\u200B\uFEFF]", "");
+            clean = field == Field.REMARK ? String.join("\n", clean.lines().map(String::stripTrailing).toList()).strip()
+                    : clean.replaceAll("\\s+", " ").strip();
             if (!clean.isEmpty()) kept.put(field, clean);
         });
         values = Collections.unmodifiableMap(kept);
@@ -105,7 +109,7 @@ record DiaryForm(Map<Field, String> values) {
         return (field == Field.END ? SECONDS : MINUTES).format(time);
     }
 
-    /** 운동명으로 정해지는 값. 엑셀의 소속, 공지, 공지내용 열 수식과 같다. */
+    /** 운동명으로 정해지는 값. 엑셀의 소속, 공지, 공지종류(공지내용) 열 수식과 같다. */
     String derived(Field field) {
         String name = get(Field.NAME);
         if (name.isEmpty()) return "";
@@ -130,19 +134,23 @@ record DiaryForm(Map<Field, String> values) {
         return form;
     }
 
-    /** 한 줄에 "칸 이름: 값" 하나씩 적는다. */
+    /** 한 줄에 "칸 이름: 값" 하나씩 적는다. 특이사항의 줄바꿈은 \\n으로 적는다. */
     String write() {
-        return values.entrySet().stream().map(e -> e.getKey().label + ": " + e.getValue() + "\n").collect(Collectors.joining());
+        return values.entrySet().stream().map(e -> e.getKey().label + ": "
+                + (e.getKey() == Field.REMARK ? e.getValue().replace("\\", "\\\\").replace("\n", "\\n") : e.getValue()) + "\n").collect(Collectors.joining());
     }
 
     static DiaryForm read(String text) {
         Map<Field, String> values = new EnumMap<>(Field.class);
         for (String line : text.lines().toList()) {
             if (line.startsWith("훈련명: ")) values.put(Field.NAME, line.substring(5)); // 0.1.5에서 쓰던 이름
+            if (line.startsWith("공지내용: ")) values.put(Field.NOTICE_KIND, line.substring(6)); // 0.1.6까지 쓰던 이름
             for (Field field : Field.values()) {
                 if (line.startsWith(field.label + ": ")) values.put(field, line.substring(field.label.length() + 2));
             }
         }
+        values.computeIfPresent(Field.REMARK, (field, value) -> Pattern.compile("\\\\(.)").matcher(value)
+                .replaceAll(m -> m.group(1).equals("n") ? "\n" : Matcher.quoteReplacement(m.group(1))));
         return new DiaryForm(values);
     }
 }

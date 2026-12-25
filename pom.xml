@@ -37,6 +37,12 @@
       <artifactId>mapsforge-themes</artifactId>
       <version>${mapsforge.version}</version>
     </dependency>
+    <!-- 경로 영상(MP4) 만들기 -->
+    <dependency>
+      <groupId>org.jcodec</groupId>
+      <artifactId>jcodec</artifactId>
+      <version>0.2.5</version>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>

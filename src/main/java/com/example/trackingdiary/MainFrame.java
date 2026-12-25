@@ -1,12 +1,16 @@
 package com.example.trackingdiary;
 
 import java.awt.BorderLayout;
+import java.awt.Desktop;
 import java.awt.CardLayout;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
@@ -34,6 +38,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JDialog;
@@ -45,6 +50,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JProgressBar;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.TransferHandler;
@@ -58,7 +64,8 @@ final class MainFrame extends JFrame {
     private final ShoeStore shoes;
     private final CalendarPanel calendar = new CalendarPanel(this::select, this::openDayOnMap, this::write);
     private final DiaryPanel diary = new DiaryPanel(this::edited, this::selectDiary, this::removeTrack,
-            this::matchTime, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes);
+            this::matchTime, this::openMap, this::choosePhotos, this::openPhoto, this::editPlaces, this::insertTemplate, this::manageShoes,
+            this::openBlog, new DiaryPanel.VideoActions(this::playVideo, this::copyVideo, this::removeVideo));
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final MapPanel map;
@@ -80,13 +87,18 @@ final class MainFrame extends JFrame {
     private File lastFolder;
     private File lastPhotoFolder;
     private File lastExcelFolder;
+    private BlogDialog blog;
+    private Me me;
+    private final AvatarView meAvatar = new AvatarView(36, null);
+    private final JLabel meName = new JLabel();
 
     MainFrame(DiaryStore store) {
         super("트래킹 다이어리");
         setIconImages(AppIcon.images());
         this.store = store;
         shoes = new ShoeStore(store.root());
-        map = new MapPanel(store.root(), this::showCalendar, this::openPhotos);
+        me = Me.load(store.root());
+        map = new MapPanel(store.root(), this::showCalendar, this::openPhotos, this::makeVideo);
         autosave.setRepeats(false);
 
         monthLabel.setFont(Theme.font(Font.BOLD, 24));
@@ -110,7 +122,12 @@ final class MainFrame extends JFrame {
         JPanel header = new JPanel(new BorderLayout());
         header.setBackground(Theme.BACKGROUND);
         header.setBorder(BorderFactory.createEmptyBorder(14, 12, 10, 8));
-        header.add(monthLabel, BorderLayout.WEST);
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        left.setOpaque(false);
+        left.add(meView());
+        left.add(Box.createHorizontalStrut(12));
+        left.add(monthLabel);
+        header.add(left, BorderLayout.WEST);
         header.add(navigation, BorderLayout.EAST);
 
         JPanel main = new JPanel(new BorderLayout());
@@ -136,12 +153,51 @@ final class MainFrame extends JFrame {
                 }
             }
         });
-        setMinimumSize(new Dimension(1050, 600));
+        setMinimumSize(new Dimension(1190, 600));
         pack();
         Dimension screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().getSize();
         setSize(Math.min(getWidth(), screen.width), Math.min(getHeight(), screen.height)); // 작업 표시줄에 가리지 않게 한다.
         setLocationRelativeTo(null);
         select(selected);
+    }
+
+    /** 달력 왼쪽 위의 프로필 사진과 닉네임. 누르면 내 설정을 연다. */
+    private JPanel meView() {
+        JPanel view = new JPanel(new BorderLayout(8, 0));
+        view.setOpaque(false);
+        view.add(meAvatar, BorderLayout.WEST);
+        view.add(meName, BorderLayout.CENTER);
+        meName.putClientProperty("html.disable", true);
+        meName.setFont(Theme.font(Font.BOLD, 14));
+        view.setToolTipText("내 설정: 프로필 사진과 닉네임을 바꿉니다");
+        view.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        view.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) editMe();
+            }
+        });
+        showMe();
+        return view;
+    }
+
+    private void showMe() {
+        boolean named = !me.name().isEmpty();
+        meAvatar.show(me.avatar());
+        meName.setText(named ? me.name() : "내 설정");
+        meName.setForeground(named ? Theme.TEXT : Theme.MUTED);
+        meName.setPreferredSize(null);
+        Dimension size = meName.getPreferredSize();
+        meName.setPreferredSize(new Dimension(Math.min(90, size.width), size.height)); // 긴 닉네임은 줄여서 보여 준다.
+        meName.revalidate();
+    }
+
+    private void editMe() {
+        MeDialog dialog = new MeDialog(this, store.root(), me);
+        dialog.setVisible(true);
+        if (dialog.saved() == null) return;
+        me = dialog.saved();
+        showMe();
     }
 
     private static JButton button(String text, Runnable action) {
@@ -230,7 +286,8 @@ final class MainFrame extends JFrame {
                     LocalDate date = month.atDay(day);
                     try {
                         DayRecord record = new DayRecord(store.readText(date), store.tracks(date), store.photos(date),
-                                store.places(date), store.route(date), store.readForm(date, null), store.noteTracks(date));
+                                store.places(date), store.route(date), store.readForm(date, null), store.noteTracks(date),
+                                store.videos(date));
                         if (!record.photos().isEmpty()) loadCover(record.photos().get(0));
                         if (!record.equals(DayRecord.EMPTY)) result.put(date, record);
                     } catch (IOException e) {
@@ -517,6 +574,7 @@ final class MainFrame extends JFrame {
         addItem(menu, "전체 일지 내보내기…", () -> exportExcel("운동일지 전체", d -> true));
         menu.addSeparator();
         addItem(menu, "엑셀에서 가져오기…", this::importExcel);
+        addItem(menu, "가져오기 취소…", this::undoImport);
         menu.show(excelButton, 0, excelButton.getHeight() + 2);
     }
 
@@ -581,13 +639,90 @@ final class MainFrame extends JFrame {
         busy("일지를 가져오는 중…", () -> {
             if (replace) backup();
             LocalDate last = ExcelDiary.apply(store, plan, replace);
-            shoes.addMissing(ExcelDiary.shoes(plan, replace));
             return Optional.ofNullable(last);
         }, last -> {
             chosen = false;
             loadedMonth = null; // 바뀐 기록을 다시 읽는다.
             select(last.orElse(selected));
             diary.setStatus("엑셀에서 " + added + "건을 추가" + (replace ? "하고 " + changed + "건을 바꿨습니다." : "했습니다."));
+        });
+    }
+
+    /** 마지막으로 가져온 일지를 취소한다. 기록이 없으면 가져왔던 엑셀을 골라 찾는다. */
+    private void undoImport() {
+        if (!save()) return;
+        Path file;
+        try {
+            file = ImportLog.latest(store.root());
+        } catch (IOException e) {
+            diary.setStatus("가져오기 기록을 찾지 못했습니다: " + e.getMessage());
+            return;
+        }
+        if (file == null) {
+            Object[] options = {"엑셀 파일 고르기", "닫기"};
+            String message = "취소할 수 있는 가져오기 기록이 없습니다.\n"
+                    + "0.1.6에서 가져온 일지는 그때 고른 엑셀 파일을 다시 고르면 찾을 수 있습니다.";
+            if (JOptionPane.showOptionDialog(this, message, "가져오기 취소", JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0) undoByExcel();
+            return;
+        }
+        busy("가져온 일지를 확인하는 중…", () -> {
+            ImportLog log = ImportLog.load(file);
+            return Map.entry(log, log.check(store));
+        }, found -> {
+            ImportLog.Undo undo = found.getValue();
+            long removed = undo.removed(), restored = undo.entries().size() - removed;
+            String message = DateTimeFormatter.ofPattern("yyyy년 M월 d일 HH:mm").format(ImportLog.time(file)) + "에 가져온 일지를 취소합니다.\n\n"
+                    + "지울 일지: " + removed + "건"
+                    + (restored > 0 ? "\n가져오기 전 내용으로 되돌릴 일지: " + restored + "건" : "")
+                    + (undo.kept() > 0 ? "\n그 뒤에 고치거나 옮겨서 남겨 둘 일지: " + undo.kept() + "건" : "")
+                    + "\n\n취소하기 전에 지금 일지를 저장 폴더에 엑셀로 백업합니다.";
+            Object[] options = {"가져오기 취소", "다른 엑셀로 찾기", "닫기"};
+            int answer = JOptionPane.showOptionDialog(this, message, "가져오기 취소", JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.QUESTION_MESSAGE, null, options, options[2]);
+            if (answer == 0) undo(found.getKey(), undo, file);
+            if (answer == 1) undoByExcel();
+        });
+    }
+
+    /** 고른 엑셀과 내용이 똑같은 일지를 찾아 지운다. */
+    private void undoByExcel() {
+        JFileChooser chooser = excelChooser("가져왔던 엑셀 고르기");
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        lastExcelFolder = chooser.getCurrentDirectory();
+        Path file = chooser.getSelectedFile().toPath();
+        busy("엑셀과 같은 일지를 찾는 중…", () -> ExcelDiary.plan(store, file), plan -> {
+            int count = plan.copies().size();
+            if (count == 0) {
+                JOptionPane.showMessageDialog(this, "이 엑셀과 내용이 똑같은 일지가 없습니다.", "가져오기 취소", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            int kept = plan.same() + plan.changed().size() - count;
+            String message = "이 엑셀과 내용이 똑같은 일지 " + count + "건을 지웁니다.\n"
+                    + (kept > 0 ? "고쳤거나 GPX가 든 일지 " + kept + "건은 남겨 둡니다.\n" : "")
+                    + "\n앱에서 직접 적은 일지도 엑셀에 똑같이 있으면 함께 지워집니다.\n지우기 전에 지금 일지를 저장 폴더에 엑셀로 백업합니다.";
+            Object[] options = {count + "건 지우기", "닫기"};
+            if (JOptionPane.showOptionDialog(this, message, "가져오기 취소", JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.WARNING_MESSAGE, null, options, options[1]) != 0) return;
+            ImportLog log = new ImportLog();
+            log.entries.addAll(plan.copies());
+            plan.copies().stream().map(e -> e.form().get(DiaryForm.Field.SHOES)).distinct().forEach(log.shoes::add);
+            undo(log, new ImportLog.Undo(plan.copies(), kept), null);
+        });
+    }
+
+    /** @param file 다 취소하면 지울 기록. 없으면 null */
+    private void undo(ImportLog log, ImportLog.Undo undo, Path file) {
+        busy("가져온 일지를 취소하는 중…", () -> {
+            if (!undo.entries().isEmpty()) backup();
+            log.undo(store, undo);
+            if (file != null) Files.deleteIfExists(file);
+            return undo.entries().size();
+        }, count -> {
+            chosen = false;
+            loadedMonth = null; // 바뀐 기록을 다시 읽는다.
+            select(selected);
+            diary.setStatus("가져온 일지 " + count + "건을 취소했습니다.");
         });
     }
 
@@ -754,6 +889,27 @@ final class MainFrame extends JFrame {
         diary.setShoes(shoeNames());
     }
 
+    /** 고른 일지를 블로그에 옮길 수 있게 준비한다. */
+    private void openBlog() {
+        if (!diary.isEditable() || !save()) return;
+        String text = diary.text();
+        DiaryForm form = diary.form();
+        DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
+        if (text.isBlank() && form.isEmpty()) {
+            diary.setStatus("블로그에 올릴 내용이 없습니다. 일지를 먼저 적어 주세요.");
+            return;
+        }
+        LocalDate date = selected;
+        DiaryStore.Track route = track == null ? record.route()
+                : record.tracks().stream().filter(t -> t.file().equals(track)).findFirst().orElse(null);
+        busy("블로그에 올릴 글과 사진을 준비하는 중…", () -> BlogPost.make(date, form, text, route == null ? null : route.summary(),
+                store.photos(date), store.root().resolve("blog")), post -> {
+            if (blog != null) blog.dispose(); // 그림 폴더를 새로 채웠으므로 앞의 창은 맞지 않는다.
+            blog = new BlogDialog(this, post);
+            blog.setVisible(true);
+        });
+    }
+
     private void mergeShoes(List<String> names, String keep) {
         busy("신발을 합치는 중…", () -> {
             backup();
@@ -889,6 +1045,54 @@ final class MainFrame extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    /** 지도에 띄운 경로로 영상을 만든다. */
+    private void makeVideo(List<TrackPath> paths) {
+        DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
+        String name = diary.form().get(DiaryForm.Field.NAME);
+        if (name.isEmpty() && !record.summaries().isEmpty()) name = record.summaries().get(0).name();
+        String date = DateTimeFormatter.ofPattern("yyyy. M. d. (E)", Locale.KOREAN).format(selected);
+        LocalDate day = selected;
+        new VideoDialog(this, store.root(), title -> store.newVideo(day, title), map.tiles(), map.settings(), paths, record.photos(), name, date, me).setVisible(true);
+        loadMonth(); // 새 영상을 일지에 보여 준다.
+        me = Me.load(store.root()); // 영상 창에서도 프로필 사진을 바꿀 수 있다.
+        showMe();
+    }
+
+    private void playVideo(Path video) {
+        try {
+            Desktop.getDesktop().open(video.toFile());
+        } catch (IOException | IllegalArgumentException | UnsupportedOperationException e) {
+            diary.setStatus("영상을 열지 못했습니다: " + video);
+        }
+    }
+
+    private void copyVideo(Path video) {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("영상 내보내기");
+        chooser.setFileFilter(new FileNameExtensionFilter("영상 (*.mp4)", "mp4"));
+        chooser.setSelectedFile(new File(selected + " " + video.getFileName()));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        String path = chooser.getSelectedFile().getPath();
+        Path file = Path.of(path.toLowerCase(Locale.ROOT).endsWith(".mp4") ? path : path + ".mp4");
+        if (Files.exists(file) && !confirm(file.getFileName() + "\n이미 있는 파일입니다. 바꿀까요?")) return;
+        busy("영상을 내보내는 중…", () -> {
+            if (Files.exists(file) && Files.isSameFile(video, file)) return file;
+            return Files.copy(video, file, StandardCopyOption.REPLACE_EXISTING);
+        }, copied -> diary.setStatus("영상을 저장했습니다: " + copied));
+    }
+
+    private void removeVideo(Path video) {
+        if (!confirm("이 날짜에 보관된 영상을 삭제할까요?\n다른 폴더로 내보낸 영상은 그대로 남습니다.") || !save()) return;
+        try {
+            store.removeVideo(video);
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(this, "삭제하지 못했습니다. 영상을 재생 중이면 닫고 다시 해 주세요.", getTitle(),
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        loadMonth();
     }
 
     private void removeTrack(DiaryStore.Track removed) {

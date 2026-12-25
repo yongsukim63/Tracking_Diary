@@ -7,6 +7,7 @@ import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.time.LocalTime;
@@ -15,13 +16,17 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
@@ -30,7 +35,7 @@ import javax.swing.text.JTextComponent;
 final class FormPanel extends JPanel {
     private final Map<Field, JTextComponent> texts = new EnumMap<>(Field.class);
     private final JComboBox<String> shoes = new JComboBox<>();
-    /** 소속, 공지, 공지내용을 마지막으로 맞춘 운동명. */
+    /** 소속, 공지, 공지종류를 마지막으로 맞춘 운동명. */
     private DiaryForm named = DiaryForm.EMPTY;
     private final Consumer<Field> onEdit;
     private final List<JComponent> inputs = new ArrayList<>();
@@ -66,6 +71,7 @@ final class FormPanel extends JPanel {
         choice(Field.CLUB, DiaryForm.CLUBS, 7, 0);
         choice(Field.NOTICE, DiaryForm.NOTICES, 7, 2);
         choice(Field.NOTICE_KIND, DiaryForm.NOTICE_KINDS, 8, 0);
+        remark(9);
         for (Field field : DiaryForm.DERIVED) {
             texts.get(field).setToolTipText("운동명에 따라 채워지며, 직접 고칠 수도 있습니다");
         }
@@ -87,6 +93,30 @@ final class FormPanel extends JPanel {
         input.setPreferredSize(new Dimension(60, 26)); // 긴 글이 칸을 넓히지 않게 한다.
         add(input, at(row, column + 1, width, 1));
         inputs.add(input);
+    }
+
+    /** 여러 줄을 적는 특이사항 칸. */
+    private void remark(int row) {
+        JTextArea input = new JTextArea();
+        input.setLineWrap(true);
+        input.setWrapStyleWord(true);
+        input.setFont(Theme.font(Font.PLAIN, 13));
+        input.setBorder(BorderFactory.createEmptyBorder(3, 4, 3, 4));
+        // Tab은 글자로 넣지 않고 다른 칸처럼 다음 칸으로 옮긴다.
+        input.setFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, null);
+        input.setFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, null);
+        JScrollPane scroll = new JScrollPane(input, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(BorderFactory.createLineBorder(Theme.LINE));
+        scroll.addMouseWheelListener(e -> { // 안에서 굴릴 것이 없으면 전체를 굴린다.
+            Component page = SwingUtilities.getAncestorOfClass(JScrollPane.class, this);
+            if (page != null && !scroll.getVerticalScrollBar().isShowing()) page.dispatchEvent(SwingUtilities.convertMouseEvent(scroll, e, page));
+        });
+        place(Field.REMARK, scroll, row, 0, 3);
+        scroll.setPreferredSize(new Dimension(60, 62));
+        scroll.setMinimumSize(new Dimension(60, 62));
+        input.getAccessibleContext().setAccessibleName(Field.REMARK.label);
+        inputs.set(inputs.indexOf(scroll), input);
+        listen(Field.REMARK, input);
     }
 
     private JTextField text(Field field, int row, int column, int width) {
@@ -139,7 +169,7 @@ final class FormPanel extends JPanel {
         onEdit.accept(field);
     }
 
-    /** 운동명을 고치면 소속, 공지, 공지내용도 맞춘다. 직접 고친 칸은 그대로 둔다. */
+    /** 운동명을 고치면 소속, 공지, 공지종류도 맞춘다. 직접 고친 칸은 그대로 둔다. */
     private void followName() {
         DiaryForm next = DiaryForm.EMPTY.with(Field.NAME, texts.get(Field.NAME).getText());
         loading = true;

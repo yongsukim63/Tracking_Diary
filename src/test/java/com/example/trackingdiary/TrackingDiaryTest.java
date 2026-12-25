@@ -288,6 +288,94 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void savesNicknameAndAvatar() throws IOException {
+        assertEquals(new Me("", null), Me.load(temp));
+        Path photo = temp.resolve("face.png");
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(400, 300, 1), "png", photo.toFile());
+        new Me(" 산  사람 ", Me.crop(photo)).save(temp);
+        Me me = Me.load(temp);
+        assertEquals("산 사람", me.name());
+        assertEquals(256, me.avatar().getWidth());
+        new Me("산 사람", null).save(temp);
+        assertNull(Me.load(temp).avatar());
+    }
+
+    @Test
+    void encodesVideoColors() {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(16, 16, 1);
+        for (int[] c : new int[][] {{0xFFFFFF, 235, 128, 128}, {0, 16, 128, 128}, {0xFF0000, 63, 102, 240}}) {
+            for (int i = 0; i < 256; i++) image.setRGB(i % 16, i / 16, c[0]);
+            var picture = VideoFile.convert(image);
+            for (int plane = 0; plane < 3; plane++) assertEquals(c[plane + 1], picture.getPlaneData(plane)[0] + 128, 1);
+        }
+    }
+
+    @Test
+    void preparesBlogPost() throws IOException {
+        LocalDate day = LocalDate.of(2024, 5, 1);
+        DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "북한산 종주").with(DiaryForm.Field.DISTANCE, "8.5")
+                .with(DiaryForm.Field.START, "07:00").with(DiaryForm.Field.END, "09:30:20").with(DiaryForm.Field.WEIGHT, "70")
+                .with(DiaryForm.Field.HEART, "120");
+        Path folder = temp.resolve("blog"), photo = temp.resolve("a.png"), broken = temp.resolve("b.jpg");
+        Files.createDirectories(folder);
+        Files.writeString(folder.resolve("009.jpg"), "앞서 만든 그림");
+        Files.writeString(folder.resolve("메모.txt"), "내 파일");
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(40, 20, 1), "png", photo.toFile());
+        Files.writeString(broken, "사진 아님");
+        Path track = gpx("<trk><trkseg>" + pt(37, "1", "") + pt(37.01, "2", "") + "</trkseg></trk>");
+
+        BlogPost post = BlogPost.make(day, form, "좋았다.", GpxAnalyzer.analyze(track), List.of(photo, broken), folder);
+        assertEquals("북한산 종주", post.title());
+        assertEquals("▶ 날 짜 : 2024년 5월 1일 수요일\n▶ 시 간 : 07:00~09:30(2시간 30분)\n▶ 거 리 : 8.5 km\n\n좋았다.", post.body());
+        assertEquals(2, post.images());
+        assertEquals(List.of("b.jpg"), post.skipped());
+        assertTrue(Files.exists(folder.resolve("000 경로.png")) && Files.exists(folder.resolve("001.jpg")));
+        assertTrue(Files.notExists(folder.resolve("009.jpg")) && Files.exists(folder.resolve("메모.txt")));
+        assertEquals("▶ 산 행 일 : 2024.5.1.\n끝", BlogPost.body(day, form, "▶ 산 행 일 : 2024.5.1.\n끝\n"), "산행기는 그대로 옮긴다");
+        assertEquals("2024년 5월 1일 수요일", BlogPost.title(day, DiaryForm.EMPTY, ""));
+    }
+
+    @Test
+    void undoesImport() throws IOException {
+        DiaryStore from = new DiaryStore(temp.resolve("from")), store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2024, 5, 1);
+        DiaryForm a = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "가").with(DiaryForm.Field.SHOES, "K2");
+        DiaryForm b = a.with(DiaryForm.Field.NAME, "나").with(DiaryForm.Field.SHOES, "로바");
+        DiaryForm c = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "다");
+        from.addJournal(day, "긴 글".repeat(10_000), a);
+        from.addJournal(day, "", b);
+        from.addJournal(day.plusDays(1), "새 글", c);
+        from.addJournal(day.plusDays(2), "고칠 글", c);
+        Path excel = temp.resolve("in.xlsx");
+        ExcelDiary.write(from, d -> true, excel);
+        store.addJournal(day.plusDays(1), "내 글", c);
+        store.addJournal(day.plusDays(3), "내가 쓴 일지", c);
+
+        ExcelDiary.apply(store, ExcelDiary.plan(store, excel), true);
+        assertEquals("새 글", store.readText(day.plusDays(1)));
+        ShoeStore shoes = new ShoeStore(store.root());
+        assertEquals(2, shoes.load().size());
+        shoes.merge(List.of("K2", "로바"), "K2");
+        store.writeText(day.plusDays(2), "고친 글");
+        Path file = ImportLog.latest(store.root());
+        ImportLog log = ImportLog.load(file);
+        ImportLog.Undo undo = log.check(store);
+        assertEquals(2, undo.removed());
+        assertEquals(3, undo.entries().size());
+        assertEquals(1, undo.kept());
+        log.undo(store, undo);
+        assertEquals(List.of(day.plusDays(1), day.plusDays(2), day.plusDays(3)), store.dates());
+        assertEquals("내 글", store.readText(day.plusDays(1)), "바꾼 일지는 되돌린다");
+        assertEquals("고친 글", store.readText(day.plusDays(2)), "고친 일지는 남긴다");
+        assertEquals(List.of(), shoes.load(), "가져오며 넣은 신발도 뺀다");
+
+        // 기록이 없으면 엑셀과 똑같은 일지만 찾는다.
+        ExcelDiary.apply(store, ExcelDiary.plan(store, excel), false);
+        store.writeForm(day, store.notes(day).get(0), b.with(DiaryForm.Field.SHOES, "K2").with(DiaryForm.Field.HEART, "120"));
+        assertEquals(1, ExcelDiary.plan(store, excel).copies().size());
+    }
+
+    @Test
     void mergesShoes() throws IOException {
         DiaryStore store = new DiaryStore(temp.resolve("store"));
         ShoeStore shoes = new ShoeStore(store.root());
@@ -323,6 +411,32 @@ class TrackingDiaryTest {
     void readsFormSavedWithOldLabel() {
         assertEquals("북한산", DiaryForm.read("훈련명: 북한산\n").get(DiaryForm.Field.NAME));
         assertTrue(DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "북한산").write().startsWith("운동명: "));
+        assertEquals("야등", DiaryForm.read("공지내용: 야등\n").get(DiaryForm.Field.NOTICE_KIND));
+    }
+
+    @Test
+    void keepsRemarkLines() {
+        String remark = "무릎 통증\n\nC:\\new 폴더\n공지종류: 야등";
+        DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.REMARK, " " + remark.replace("\n", "\r\n") + "\n ");
+        assertEquals(remark, form.get(DiaryForm.Field.REMARK));
+        assertEquals(1, form.write().lines().count());
+        assertEquals(form, DiaryForm.read(form.write()));
+    }
+
+    @Test
+    void keepsVideosWithDay() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        LocalDate day = LocalDate.of(2024, 5, 1);
+        store.addJournal(day, "글", DiaryForm.EMPTY);
+        Path first = store.newVideo(day, "북한산: 백운대?.");
+        assertEquals("북한산 백운대.mp4", first.getFileName().toString());
+        Files.writeString(first, "영상");
+        assertEquals("북한산 백운대 (2).mp4", store.newVideo(day, "북한산 백운대").getFileName().toString());
+        assertEquals("경로 영상.mp4", store.newVideo(day, " / ").getFileName().toString());
+        store.writeText(day, "");
+        assertEquals(List.of(first), store.videos(day), "글을 비워도 영상은 남는다");
+        store.removeVideo(first);
+        assertFalse(Files.exists(first.getParent()));
     }
 
     @Test
@@ -331,7 +445,8 @@ class TrackingDiaryTest {
         LocalDate day = LocalDate.of(2024, 1, 4);
         DiaryForm first = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "(행산) 공지 해외 2일차").with(DiaryForm.Field.START, "07:18")
                 .with(DiaryForm.Field.END, "13:04:30").with(DiaryForm.Field.DISTANCE, "4.6").with(DiaryForm.Field.WEIGHT, "약 70")
-                .with(DiaryForm.Field.NOTICE_KIND, "야등").with(DiaryForm.Field.HEART, "132");
+                .with(DiaryForm.Field.NOTICE_KIND, "야등").with(DiaryForm.Field.HEART, "132")
+                .with(DiaryForm.Field.REMARK, "무릎 통증\n물 2L");
         DiaryForm second = first.with(DiaryForm.Field.NAME, "2일차 - 2").with(DiaryForm.Field.START, "14:12");
         String text = "▶ 신 발 : 잠발란 <A&B>\n\n_x000D_ \"인용\"";
         store.addJournal(day, text, first);
@@ -417,6 +532,19 @@ class TrackingDiaryTest {
         List<Stats.Bucket> months = Stats.group(entries, LocalDate.of(2025, 12, 15), LocalDate.of(2026, 2, 28), Stats.Unit.MONTH);
         assertEquals(List.of(0, 2, 2), months.stream().map(Stats.Bucket::count).toList());
 
+        assertEquals(entries.size(), Stats.group(entries, LocalDate.of(2025, 1, 1), LocalDate.of(2026, 12, 31), Stats.Unit.CLUB)
+                .stream().mapToInt(Stats.Bucket::count).sum(), "소속으로 나눠도 빠지는 일지가 없다");
+
+        List<Stats.Bucket> rising = new java.util.ArrayList<>();
+        for (int m = 1; m <= 5; m++) {
+            LocalDate first = LocalDate.of(2025, m, 1);
+            // 마지막 달은 아직 끝나지 않아 값이 작다.
+            rising.add(new Stats.Bucket(null, first, first.plusMonths(1).minusDays(1), m == 5 ? 0 : 10 + 2 * m, java.time.Duration.ZERO, 1));
+        }
+        Stats.Trend trend = Stats.trend(rising, Stats.Unit.MONTH, LocalDate.of(2025, 5, 10), Stats.Bucket::km);
+        assertEquals(2, trend.slope(), 1e-9);
+        assertEquals(12, trend.at(0), 1e-9);
+        assertNull(Stats.trend(rising.subList(0, 2), Stats.Unit.MONTH, LocalDate.of(2025, 5, 10), Stats.Bucket::km));
         assertEquals(20, Stats.step(87, false));
         assertEquals(1, Stats.step(2, true));
         assertEquals(0.5, Stats.step(2.2, false));

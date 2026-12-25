@@ -26,6 +26,7 @@ import java.util.stream.Stream;
  * 저장 폴더/2026-05-03/places.txt      하루 일기에 찍어 둔 위치
  * 저장 폴더/2026-05-03/places.route    그 위치를 길로 이은 경로(GPX 형식)
  * 저장 폴더/2026-05-03/정상.jpg
+ * 저장 폴더/2026-05-03/북한산.mp4      지도 화면에서 만든 경로 영상
  * 저장 폴더/2026-05-03/diary.form      하루 일기의 입력칸. 경로의 일지는 북한산.gpx.form
  * </pre>
  *
@@ -123,8 +124,9 @@ public final class DiaryStore {
         return result;
     }
 
-    /** GPX 없는 일지를 더한다. 있던 일지는 건드리지 않는다. */
-    void addJournal(LocalDate date, String text, DiaryForm form) throws IOException {
+    /** GPX 없는 일지를 더한다. 있던 일지는 건드리지 않는다.
+     *  @return 더한 일지. 하루 일기로 넣었으면 null */
+    Path addJournal(LocalDate date, String text, DiaryForm form) throws IOException {
         settleOwner(date);
         Path note = null;
         if (!readText(date).isBlank() || !readForm(date, null).isEmpty()) {
@@ -134,6 +136,14 @@ public final class DiaryStore {
         }
         writeText(date, note, text);
         writeForm(date, note, form);
+        return note;
+    }
+
+    /** GPX 없는 일지의 글과 입력칸을 지운다. journal이 null이면 하루 일기. */
+    void removeJournal(LocalDate date, Path journal) throws IOException {
+        Files.deleteIfExists(journal == null ? dir(date).resolve(DIARY_FILE) : ownText(journal));
+        Files.deleteIfExists(journal == null ? dir(date).resolve(DIARY_FORM) : ownForm(journal));
+        deleteIfEmpty(dir(date));
     }
 
     /** 기록이 있는 날짜를 이른 순서로 늘어놓는다. */
@@ -355,6 +365,25 @@ public final class DiaryStore {
         deleteIfEmpty(file.getParent());
     }
 
+    public List<Path> videos(LocalDate date) throws IOException {
+        return files(dir(date), f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".mp4"));
+    }
+
+    /** 새 영상을 저장할, 겹치지 않는 파일 이름. */
+    Path newVideo(LocalDate date, String title) {
+        String base = title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").strip();
+        base = base.substring(0, Math.min(60, base.length())).replaceAll("[. ]+$", "");
+        if (base.isEmpty()) base = "경로 영상";
+        Path file = dir(date).resolve(base + ".mp4");
+        for (int i = 2; Files.exists(file); i++) file = dir(date).resolve(base + " (" + i + ").mp4");
+        return file;
+    }
+
+    void removeVideo(Path file) throws IOException {
+        Files.deleteIfExists(file);
+        deleteIfEmpty(file.getParent());
+    }
+
     /** 이름이 겹치지 않게 복사한다. 같은 내용이 이미 있으면 null. */
     private static Path keep(Path dir, Path source, List<Path> existing, String base, String extension) throws IOException {
         for (Path file : existing) {
@@ -377,7 +406,7 @@ public final class DiaryStore {
         Path form = ownForm(file), diaryForm = file.resolveSibling(DIARY_FORM);
         if (Files.exists(form)) {
             // 하루 일기의 입력칸이 이미 차 있으면 글로 옮겨 적는다.
-            if (Files.exists(diaryForm)) text = read(form) + text;
+            if (Files.exists(diaryForm)) text = read(form).replace("\\n", "\n") + text;
             else Files.move(form, diaryForm);
         }
         if (!text.isBlank()) {

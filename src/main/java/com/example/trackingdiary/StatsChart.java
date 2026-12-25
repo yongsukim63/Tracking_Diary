@@ -9,6 +9,7 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -48,13 +49,15 @@ final class StatsChart extends JComponent implements Scrollable {
         }
     }
 
-    private static final int TOP = 34, BOTTOM = 46, MIN_SLOT = 12, MAX_BAR = 24, AXIS = 56;
+    private static final int TOP = 34, BOTTOM = 46, MIN_SLOT = 12, CLUB_SLOT = 84, MAX_BAR = 24, AXIS = 56;
     private static final DateTimeFormatter SHORT = DateTimeFormatter.ofPattern("M/d");
     private static final DateTimeFormatter FULL = DateTimeFormatter.ofPattern("yyyy.M.d.(E)", Locale.KOREAN);
 
     private List<Stats.Bucket> buckets = List.of();
     private Stats.Unit unit = Stats.Unit.MONTH;
     private Measure measure = Measure.DISTANCE;
+    /** 막대 위에 겹쳐 그릴 직선. 그리지 않으면 null. */
+    private Stats.Trend trend;
     private int hovered = -1;
     /** 가로로 스크롤해도 남아 있는 눈금 글자. */
     final JComponent axis = new JComponent() {
@@ -111,6 +114,7 @@ final class StatsChart extends JComponent implements Scrollable {
     }
 
     static String period(Stats.Bucket b, Stats.Unit unit) {
+        if (b.name() != null) return b.name();
         if (unit == Stats.Unit.DAY) return FULL.format(b.from());
         if (unit == Stats.Unit.MONTH && b.from().getDayOfMonth() == 1 && b.to().equals(b.to().withDayOfMonth(b.to().lengthOfMonth()))) {
             return b.from().getYear() + "년 " + b.from().getMonthValue() + "월";
@@ -118,7 +122,8 @@ final class StatsChart extends JComponent implements Scrollable {
         return FULL.format(b.from()) + " ~ " + FULL.format(b.to());
     }
 
-    void show(List<Stats.Bucket> buckets, Stats.Unit unit, Measure measure) {
+    void show(List<Stats.Bucket> buckets, Stats.Unit unit, Measure measure, Stats.Trend trend) {
+        this.trend = trend;
         this.buckets = buckets;
         this.unit = unit;
         this.measure = measure;
@@ -191,10 +196,12 @@ final class StatsChart extends JComponent implements Scrollable {
             g.setColor(i == hovered ? Theme.ACCENT.darker() : Theme.ACCENT);
             g.fill(bar(x, Math.min(y(value), y(0) - 1), width, y(0)));
         }
-        paintDates(g, slot);
+        if (trend != null) paintTrend(g, slot);
+        if (unit == Stats.Unit.CLUB) paintClubs(g, slot);
+        else paintDates(g, slot);
         if (hovered >= 0) {
             paintTip(g, view, slot);
-        } else { // 숫자를 막대마다 적지 않고 가장 큰 값만 적는다.
+        } else if (unit != Stats.Unit.CLUB) { // 숫자를 막대마다 적지 않고 가장 큰 값만 적는다.
             String text = "최고 " + measure.text(buckets.get(best));
             FontMetrics m = g.getFontMetrics();
             double x = best * slot + (slot - m.stringWidth(text)) / 2;
@@ -217,6 +224,37 @@ final class StatsChart extends JComponent implements Scrollable {
         bar.lineTo(x + width, bottom);
         bar.closePath();
         return bar;
+    }
+
+    /** 막대 위에서도 보이게 흰 테두리를 두른 점선. 0 아래로 내려가는 부분은 그리지 않는다. */
+    private void paintTrend(Graphics2D g, double slot) {
+        Graphics2D line = (Graphics2D) g.create();
+        line.clipRect(0, 0, getWidth(), (int) y(0));
+        int last = buckets.size() - 1;
+        Line2D shape = new Line2D.Double(slot / 2, y(trend.at(0)), (last + 0.5) * slot, y(trend.at(last)));
+        line.setColor(Theme.BACKGROUND);
+        line.setStroke(new BasicStroke(5, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        line.draw(shape);
+        line.setColor(Theme.TEXT);
+        line.setStroke(new BasicStroke(2, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1, new float[] {8, 5}, 0));
+        line.draw(shape);
+        line.dispose();
+    }
+
+    /** 소속은 몇 개 되지 않으므로 이름과 값을 막대마다 적는다. */
+    private void paintClubs(Graphics2D g, double slot) {
+        FontMetrics m = g.getFontMetrics();
+        for (int i = 0; i < buckets.size(); i++) {
+            Stats.Bucket b = buckets.get(i);
+            double center = (i + 0.5) * slot;
+            String name = b.name();
+            while (name.length() > 2 && m.stringWidth(name) > slot - 6) name = name.substring(0, name.length() - 2) + "…";
+            g.setColor(Theme.TEXT);
+            g.drawString(name, (int) (center - m.stringWidth(name) / 2.0), getHeight() - BOTTOM + 18);
+            if (hovered >= 0) continue; // 풍선말과 겹치지 않게 한다.
+            String value = measure.text(b);
+            g.drawString(value, (int) (center - m.stringWidth(value) / 2.0), (int) y(measure.value.applyAsDouble(b)) - 7);
+        }
     }
 
     /** 겹치지 않을 만큼만 날짜를 적고, 해가 바뀌는 곳에는 아래에 연도를 적는다. */
@@ -255,7 +293,7 @@ final class StatsChart extends JComponent implements Scrollable {
 
     @Override
     public Dimension getPreferredSize() {
-        return new Dimension(buckets.size() * MIN_SLOT, 320);
+        return new Dimension(buckets.size() * (unit == Stats.Unit.CLUB ? CLUB_SLOT : MIN_SLOT), 320);
     }
 
     @Override

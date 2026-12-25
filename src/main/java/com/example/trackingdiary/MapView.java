@@ -24,6 +24,7 @@ import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -35,8 +36,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.JComponent;
@@ -322,7 +326,68 @@ final class MapView extends JComponent {
     }
 
     private double worldSize() {
+        return worldSize(zoom);
+    }
+
+    /** 그 배율에서 세계 지도 한 변의 픽셀 수. */
+    static double worldSize(int zoom) {
         return TILE * (double) (1L << zoom);
+    }
+
+    /** 화면에 띄우지 않고 지도와 지명만 그린 그림. 타일을 모두 받을 때까지 기다린다. */
+    static BufferedImage still(TileSource source, MapSettings settings, double centerX, double centerY, int zoom,
+                               int width, int height) throws IOException {
+        MapView view = new MapView(source, settings, s -> {}, (files, index) -> {});
+        try {
+            return view.still(centerX, centerY, zoom, width, height);
+        } finally {
+            view.workers.shutdownNow();
+            if (view.offline != null) view.offline.close();
+        }
+    }
+
+    private BufferedImage still(double x, double y, int newZoom, int width, int height) throws IOException {
+        setSize(width, height);
+        centerX = x;
+        centerY = y;
+        zoom = newZoom;
+        long left = Math.round(centerX * worldSize() - width / 2.0), top = Math.round(centerY * worldSize() - height / 2.0);
+        BufferedImage result = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = result.createGraphics();
+        Theme.smooth(g);
+        g.setColor(MapStyle.LAND);
+        g.fillRect(0, 0, width, height);
+        Set<TileKey> visible = visible(left, top);
+        wanted = visible;
+        Map<LabelKey, List<MapStyle.Label>> found = new ConcurrentHashMap<>();
+        Map<TileKey, Future<BufferedImage>> parts = new LinkedHashMap<>();
+        for (TileKey key : visible) {
+            parts.put(key, workers.submit(() -> {
+                BufferedImage image = render(key, settings, 1).image;
+                for (LabelKey k : labelKeys(key)) { // 타일이 많으면 곧 메모리에서 밀려나므로 바로 지명을 뽑는다.
+                    List<MapStyle.Label> names = readLabels(k);
+                    if (names == null) continue;
+                    // 위성사진에는 봉우리와 마을 이름만 남긴다. 길과 가게(80부터) 이름까지 적으면 사진이 가린다.
+                    if (settings.base() == MapSource.SATELLITE) names = names.stream().filter(n -> n.length() == Double.MAX_VALUE && n.priority() < 80).toList();
+                    found.put(k, names);
+                }
+                return image;
+            }));
+        }
+        try {
+            for (var e : parts.entrySet()) {
+                g.drawImage(e.getValue().get(), (int) ((long) e.getKey().x() * TILE - left), (int) ((long) e.getKey().y() * TILE - top), null);
+                e.setValue(null); // 그린 그림은 바로 놓아준다.
+            }
+        } catch (InterruptedException e) {
+            throw new InterruptedIOException();
+        } catch (ExecutionException e) {
+            throw new IOException("지도를 받지 못했습니다. 인터넷 연결을 확인하거나 다른 지도를 골라 주세요.", e.getCause());
+        }
+        labels.putAll(found);
+        paintLabels(g, left, top, new ArrayList<>());
+        g.dispose();
+        return result;
     }
 
     @Override
@@ -372,13 +437,7 @@ final class MapView extends JComponent {
     }
 
     private void paintTiles(Graphics2D g, long left, long top) {
-        int count = 1 << zoom;
-        Set<TileKey> visible = new LinkedHashSet<>();
-        for (long y = Math.max(0, Math.floorDiv(top, TILE)); y < count && y * TILE < top + getHeight(); y++) {
-            for (long x = Math.max(0, Math.floorDiv(left, TILE)); x < count && x * TILE < left + getWidth(); x++) {
-                visible.add(new TileKey(zoom, (int) x, (int) y));
-            }
-        }
+        Set<TileKey> visible = visible(left, top);
         wanted = visible;
         failed.keySet().retainAll(visible);
         for (TileKey key : visible) {
@@ -397,6 +456,17 @@ final class MapView extends JComponent {
             oldest.next();
             oldest.remove();
         }
+    }
+
+    private Set<TileKey> visible(long left, long top) {
+        int count = 1 << zoom;
+        Set<TileKey> visible = new LinkedHashSet<>();
+        for (long y = Math.max(0, Math.floorDiv(top, TILE)); y < count && y * TILE < top + getHeight(); y++) {
+            for (long x = Math.max(0, Math.floorDiv(left, TILE)); x < count && x * TILE < left + getWidth(); x++) {
+                visible.add(new TileKey(zoom, (int) x, (int) y));
+            }
+        }
+        return visible;
     }
 
     /** 타일을 받는 동안 이미 있는 낮은 배율 그림을 늘려 보여 준다. */
@@ -454,6 +524,13 @@ final class MapView extends JComponent {
     private Rendered render(TileKey key, MapSettings chosen, double scale) throws Exception {
         if (chosen.base() == MapSource.MAPSFORGE) {
             return new Rendered(offline(chosen.offline(), scale).render(key), false);
+        }
+        if (chosen.base() == MapSource.SATELLITE) {
+            try {
+                source.load(MapSource.OPENFREEMAP, key.data(MapSource.OPENFREEMAP));
+            } catch (IOException e) {
+                // 지명이 없어도 위성사진은 보여 준다.
+            }
         }
         if (chosen.base().raster()) return new Rendered(renderRaster(key, chosen.base(), scale), false);
         MapStyle.Layer base = layer(chosen.base(), key), hillshade = null, contours = null;
@@ -744,21 +821,31 @@ final class MapView extends JComponent {
         return TRACK_COLORS[index % TRACK_COLORS.length];
     }
 
+    private List<LabelKey> labelKeys(TileKey key) {
+        List<LabelKey> keys = new ArrayList<>();
+        if (!settings.base().raster()) keys.add(new LabelKey(settings.base(), key.data(settings.base())));
+        if (settings.base() == MapSource.SATELLITE) keys.add(new LabelKey(MapSource.OPENFREEMAP, key.data(MapSource.OPENFREEMAP)));
+        if (settings.showsContours()) keys.add(new LabelKey(MapSource.CONTOURS, key.data(MapSource.CONTOURS)));
+        return keys;
+    }
+
+    /** 받아 둔 타일의 지명. 아직 받지 않았으면 null. */
+    private List<MapStyle.Label> readLabels(LabelKey key) {
+        VectorTile tile = source.loaded(key.source, key.tile);
+        if (tile == null) return null;
+        return key.source == MapSource.CONTOURS ? MapStyle.contourLabels(tile, key.tile) : MapStyle.labels(tile, key.tile);
+    }
+
     private void paintLabels(Graphics2D g, long left, long top, List<Rectangle> occupied) {
         Set<LabelKey> dataTiles = new LinkedHashSet<>();
-        for (TileKey key : wanted) {
-            if (!settings.base().raster()) dataTiles.add(new LabelKey(settings.base(), key.data(settings.base())));
-            if (settings.showsContours()) dataTiles.add(new LabelKey(MapSource.CONTOURS, key.data(MapSource.CONTOURS)));
-        }
+        for (TileKey key : wanted) dataTiles.addAll(labelKeys(key));
         labels.keySet().retainAll(dataTiles);
         List<MapStyle.Label> candidates = new ArrayList<>();
         for (LabelKey key : dataTiles) {
             List<MapStyle.Label> tileLabels = labels.get(key);
             if (tileLabels == null) {
-                VectorTile tile = source.loaded(key.source, key.tile);
-                if (tile == null) continue;
-                tileLabels = key.source == MapSource.CONTOURS
-                        ? MapStyle.contourLabels(tile, key.tile) : MapStyle.labels(tile, key.tile);
+                tileLabels = readLabels(key);
+                if (tileLabels == null) continue;
                 labels.put(key, tileLabels);
             }
             for (MapStyle.Label label : tileLabels) if (zoom >= label.minZoom()) candidates.add(label);

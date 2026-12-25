@@ -71,14 +71,16 @@ final class ShoeStore {
         Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
     }
 
-    /** 목록에 없는 신발을 더한다. */
-    void addMissing(Collection<String> names) throws IOException {
+    /** 목록에 없는 신발을 더한다.
+     *  @return 더한 이름 */
+    List<String> addMissing(Collection<String> names) throws IOException {
         List<Shoe> shoes = load();
         int before = shoes.size();
         for (String name : names) {
             if (shoes.stream().noneMatch(s -> s.name.equals(name))) shoes.add(new Shoe(name, "", true, ""));
         }
         if (shoes.size() > before) save(shoes);
+        return shoes.subList(before, shoes.size()).stream().map(Shoe::name).toList();
     }
 
     /** 합친 이름마다 지금 쓰는 이름. */

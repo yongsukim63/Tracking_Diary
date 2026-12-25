@@ -61,6 +61,9 @@ final class DiaryPanel extends JPanel {
     private final FormPanel form;
     private final UndoManager undo = new UndoManager();
     private final PhotoStrip photos;
+    /** 특이사항 아래에 늘어놓는 그날의 영상. */
+    private final JPanel videoList = new JPanel();
+    private final VideoActions videoActions;
     private final RouteView routeView = new RouteView();
     private final JPanel trackList = new JPanel();
     /** 하루에 일지가 여럿일 때 고르는 버튼. */
@@ -79,15 +82,20 @@ final class DiaryPanel extends JPanel {
     private List<DiaryStore.Track> photoTracks = List.of();
     private boolean loading;
 
+    /** 영상 줄의 단추가 하는 일. */
+    record VideoActions(Consumer<Path> play, Consumer<Path> copy, Consumer<Path> remove) {}
+
     /** @param onSelectDiary 일지를 고를 때 그 GPX 파일로 부른다. 하루 일기는 null이다. */
     DiaryPanel(Runnable onEdit, Consumer<Path> onSelectDiary, Consumer<DiaryStore.Track> onRemove,
                Consumer<DiaryStore.Track> onMatchTime, Consumer<List<DiaryStore.Track>> onOpenMap, Runnable onAddPhotos, IntConsumer onOpenPhoto,
-               Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes) {
+               Runnable onEditPlaces, Runnable onTemplate, Runnable onManageShoes, Runnable onBlog,
+               VideoActions videoActions) {
         super(new BorderLayout(0, 8));
         form = new FormPanel(field -> {
             syncText(field);
             onEdit.run();
         }, onManageShoes);
+        this.videoActions = videoActions;
         this.onSelectDiary = onSelectDiary;
         this.onRemove = onRemove;
         this.onMatchTime = onMatchTime;
@@ -188,10 +196,24 @@ final class DiaryPanel extends JPanel {
         JPanel headingRow = new JPanel(new BorderLayout());
         headingRow.setOpaque(false);
         headingRow.add(heading, BorderLayout.WEST);
-        headingRow.add(templateButton, BorderLayout.EAST);
+        JButton blogButton = new JButton("블로그에 올리기");
+        blogButton.setFont(Theme.font(Font.PLAIN, 12));
+        blogButton.setToolTipText("이 일지의 글과 사진을 네이버 블로그에 옮깁니다");
+        blogButton.addActionListener(e -> onBlog.run());
+        JPanel headingButtons = new JPanel(new BorderLayout(6, 0));
+        headingButtons.setOpaque(false);
+        headingButtons.add(templateButton, BorderLayout.CENTER);
+        headingButtons.add(blogButton, BorderLayout.EAST);
+        headingRow.add(headingButtons, BorderLayout.EAST);
         choice.add(headingRow, BorderLayout.NORTH);
         choice.add(tabs, BorderLayout.CENTER);
-        choice.add(form, BorderLayout.SOUTH);
+        videoList.setLayout(new BoxLayout(videoList, BoxLayout.Y_AXIS));
+        videoList.setOpaque(false);
+        JPanel fields = new JPanel(new BorderLayout());
+        fields.setOpaque(false);
+        fields.add(form, BorderLayout.CENTER);
+        fields.add(videoList, BorderLayout.SOUTH);
+        choice.add(fields, BorderLayout.SOUTH);
         writing.add(choice, BorderLayout.NORTH);
         writing.add(scroll, BorderLayout.CENTER);
         body.add(writing, BorderLayout.CENTER);
@@ -337,6 +359,9 @@ final class DiaryPanel extends JPanel {
         placeRow.setVisible(selected == null);
         templateButton.setVisible(selected == null);
         photos.show(record.photos());
+        videoList.removeAll();
+        for (Path video : record.videos()) videoList.add(videoRow(video));
+        videoList.setVisible(!record.videos().isEmpty());
         revalidate();
         repaint();
     }
@@ -374,6 +399,34 @@ final class DiaryPanel extends JPanel {
                 if (SwingUtilities.isLeftMouseButton(e)) action.run();
             }
         });
+    }
+
+    private JComponent videoRow(Path video) {
+        String name = video.getFileName().toString().replaceFirst("(?i)\\.mp4$", "");
+        JLabel label = new JLabel();
+        label.putClientProperty("html.disable", true);
+        label.setText("▶ 영상  " + name);
+        label.setToolTipText(name + " · 클릭하면 재생합니다");
+        label.setFont(Theme.font(Font.PLAIN, 13));
+        label.setForeground(Theme.ACCENT);
+        onClick(label, () -> videoActions.play.accept(video));
+        JPanel buttons = new JPanel(new GridLayout(1, 0, 6, 0));
+        buttons.setOpaque(false);
+        JButton copy = new JButton("내보내기"), remove = new JButton("삭제");
+        copy.setToolTipText("영상 파일을 다른 폴더에 저장합니다");
+        copy.addActionListener(e -> videoActions.copy.accept(video));
+        remove.setToolTipText("이 날짜에서 영상 삭제");
+        remove.addActionListener(e -> videoActions.remove.accept(video));
+        for (JButton button : List.of(copy, remove)) {
+            button.setFont(Theme.font(Font.PLAIN, 12));
+            buttons.add(button);
+        }
+        JPanel row = new JPanel(new BorderLayout(8, 0));
+        row.setOpaque(false);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        row.add(label, BorderLayout.CENTER);
+        row.add(buttons, BorderLayout.EAST);
+        return row;
     }
 
     private JComponent trackRow(DiaryStore.Track track, String number) {
