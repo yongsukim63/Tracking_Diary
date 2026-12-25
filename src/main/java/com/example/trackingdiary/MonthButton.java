@@ -38,17 +38,19 @@ final class MonthButton extends JButton {
 
     /** @param dates 일지가 있는 날짜
      *  @param onChoose 연도나 달을 고를 때마다 부른다.
-     *  @param onMap 보고 있는 달의 경로를 모두 지도에서 본다. */
+     *  @param onMap 보고 있는 달의 경로를 모두 지도에서 본다. 이미 그 지도이면 null */
     MonthButton(Supplier<Collection<LocalDate>> dates, Consumer<YearMonth> onChoose, Runnable onMap) {
         this.dates = dates;
         this.onChoose = onChoose;
         this.onMap = onMap;
-        setFont(Theme.font(Font.BOLD, 24));
+        setFont(Theme.font(Font.BOLD, onMap == null ? 17 : 24));
         setForeground(Theme.TEXT);
         setContentAreaFilled(false);
         setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        setToolTipText("누르면 연도와 달을 고르고, 두 번 누르면 이 달의 궤적을 모두 지도에서 봅니다");
+        setToolTipText(onMap == null ? "누르면 연도와 달을 고릅니다" : "누르면 연도와 달을 고르고, 두 번 누르면 이 달의 궤적을 모두 지도에서 봅니다");
+        setText("2000년 12월"); // 달을 넘겨도 옆의 화살표가 움직이지 않게 가장 긴 글자에 맞춘다.
+        setPreferredSize(getPreferredSize());
         addActionListener(e -> {
             // 열린 판은 이 버튼을 누르는 순간 닫히므로, 그때는 다시 열지 않는다.
             if (System.currentTimeMillis() - closed > 200) open();
@@ -56,7 +58,7 @@ final class MonthButton extends JButton {
         addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (e.getButton() != MouseEvent.BUTTON1 || e.getClickCount() != 2) return;
+                if (onMap == null || e.getButton() != MouseEvent.BUTTON1 || e.getClickCount() != 2) return;
                 if (popup != null) popup.setVisible(false); // 첫 번째 클릭에 열린 판
                 onMap.run();
             }
@@ -66,7 +68,7 @@ final class MonthButton extends JButton {
 
     void show(YearMonth month) {
         this.month = month;
-        setText(month.getYear() + "년 " + month.getMonthValue() + "월 ▼");
+        setText(month.getYear() + "년 " + month.getMonthValue() + "월");
     }
 
     /** 고를 수 있는 연도. 첫 일지부터 마지막 일지까지이며 올해와 보고 있는 해를 꼭 넣는다. */
@@ -134,7 +136,7 @@ final class MonthButton extends JButton {
         });
         JPanel foot = new JPanel(new BorderLayout(0, 8));
         foot.add(hint, BorderLayout.NORTH);
-        foot.add(all, BorderLayout.SOUTH);
+        if (onMap != null) foot.add(all, BorderLayout.SOUTH);
         bottom.add(foot, BorderLayout.SOUTH);
         JPanel content = new JPanel(new BorderLayout(0, 14));
         content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));

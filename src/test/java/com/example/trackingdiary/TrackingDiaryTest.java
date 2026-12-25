@@ -567,6 +567,11 @@ class TrackingDiaryTest {
         List<Stats.Entry> january = Stats.read(store, d -> d.getMonthValue() == 1);
         assertEquals(44, Stats.sum(january).km());
         assertEquals(3, Stats.sum(january).count());
+        java.util.Map<Integer, List<Stats.Entry>> years = new java.util.concurrent.ConcurrentHashMap<>();
+        MainFrame.MonthMap map = MainFrame.MonthMap.read(store, java.time.YearMonth.of(2024, 3), years);
+        assertEquals(List.of(), map.paths(), "궤적이 없어도 그해의 합계는 읽는다");
+        assertEquals(entries, map.year());
+        assertEquals(java.util.Set.of(2024), years.keySet());
         SumTable table = new SumTable(java.time.YearMonth.of(2024, 1), entries);
         assertEquals("전체맨발 24.0 km 4시간 33.0 km 8시간", java.util.Arrays.stream(table.getComponents())
                 .map(c -> ((javax.swing.JLabel) c).getText()).skip(11).limit(5).collect(java.util.stream.Collectors.joining(" ")));

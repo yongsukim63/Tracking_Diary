@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
+import java.util.function.IntConsumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
@@ -97,13 +98,17 @@ final class MapPanel extends JPanel {
 
     /** 한 달의 경로를 볼 때 지도 왼쪽 위에 띄우는 합계. */
     private final JPanel sums = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
+    /** 한 달의 경로를 볼 때 앞뒤 달로 옮기는 버튼. */
+    private final JPanel months = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
     private final JToggleButton sumButton = new JToggleButton("합계", true);
 
     private final MeView me;
 
     /** @param folder 지도 설정과 받은 타일을 둘 폴더
-     *  @param me     왼쪽 위에 보여 줄 프로필 */
-    MapPanel(Path folder, MeView me, Runnable onBack, BiConsumer<List<Path>, Integer> onOpenPhoto) {
+     *  @param me     왼쪽 위에 보여 줄 프로필
+     *  @param month   한 달의 경로를 볼 때 연도와 달을 고르는 버튼
+     *  @param onMonth 한 달의 경로를 보다가 옮길 때 부른다. 이전 달은 -1, 다음 달은 1 */
+    MapPanel(Path folder, MeView me, Runnable onBack, MonthButton month, IntConsumer onMonth, BiConsumer<List<Path>, Integer> onOpenPhoto) {
         super(new BorderLayout());
         this.me = me;
         settingsFile = folder.resolve("map.properties");
@@ -134,6 +139,11 @@ final class MapPanel extends JPanel {
         left.setOpaque(false);
         left.add(me);
         left.add(button("← 달력", "달력으로 돌아가기 (Esc)", onBack));
+        months.setOpaque(false);
+        months.add(button("◀", "이전 달 (Page Up)", () -> onMonth.accept(-1)));
+        months.add(month);
+        months.add(button("▶", "다음 달 (Page Down)", () -> onMonth.accept(1)));
+        left.add(months);
         left.add(title);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         right.setOpaque(false);
@@ -168,6 +178,12 @@ final class MapPanel extends JPanel {
         bind("UP", () -> map.moveBy(0, -120));
         bind("DOWN", () -> map.moveBy(0, 120));
         for (String key : List.of("typed +", "typed =")) bind(key, () -> map.zoomBy(1));
+        bind("PAGE_UP", () -> {
+            if (months.isVisible()) onMonth.accept(-1);
+        });
+        bind("PAGE_DOWN", () -> {
+            if (months.isVisible()) onMonth.accept(1);
+        });
         bind("typed -", () -> map.zoomBy(-1));
     }
 
@@ -207,8 +223,14 @@ final class MapPanel extends JPanel {
         map.requestFocusInWindow();
     }
 
-    /** 지금 연 지도에 합계 표를 띄운다. null이면 없앤다. */
+    /** 다른 지도를 여는 동안 제목 자리에 알린다. */
+    void announce(String text) {
+        title.setText(text);
+    }
+
+    /** 지금 연 한 달 지도에 합계 표와 달을 옮기는 버튼을 띄운다. null이면 없앤다. */
     void showSums(SumTable table) {
+        months.setVisible(table != null);
         sums.removeAll();
         if (table != null) sums.add(table);
         sums.setVisible(table != null && sumButton.isSelected());

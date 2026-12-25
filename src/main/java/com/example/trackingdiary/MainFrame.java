@@ -16,6 +16,11 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
+import java.util.stream.IntStream;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletableFuture;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -62,6 +67,10 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 
 /** 달력(가운데)과 일기(오른쪽)로 이루어진 메인 창. */
 final class MainFrame extends JFrame {
+    /** 한 달 지도를 보는 동안 읽어 둔 달과 해. */
+    private final Map<YearMonth, CompletableFuture<MonthMap>> monthMaps = new HashMap<>();
+    private Map<Integer, List<Stats.Entry>> monthYears = new ConcurrentHashMap<>();
+
     private record Imported(File file, LocalDate date, TrackSummary summary, ZoneId zone) {}
 
     private final DiaryStore store;
@@ -77,6 +86,8 @@ final class MainFrame extends JFrame {
     private final MapPanel map;
     private final StatsPanel stats;
     private final MonthButton monthButton = new MonthButton(this::writtenDates, month -> select(sameDay(month)), this::openMonthOnMap);
+    /** 한 달 지도에 보이는 연월. */
+    private final MonthButton mapMonth = new MonthButton(this::writtenDates, this::openMonthOnMap, null);
     private final JButton openButton = button("GPX 불러오기", this::chooseFiles);
     private final JButton excelButton = button("엑셀 ▼", this::showExcelMenu);
     private final Timer autosave = new Timer(800, e -> save());
@@ -114,7 +125,8 @@ final class MainFrame extends JFrame {
         shoes = new ShoeStore(store.root());
         me = Me.load(store.root());
         meView = new MeView(36, me, this::editMe);
-        map = new MapPanel(store.root(), new MeView(28, me, this::editMe), this::showCalendar, this::openPhotos);
+        map = new MapPanel(store.root(), new MeView(28, me, this::editMe), this::showCalendar, mapMonth,
+                by -> openMonthOnMap(YearMonth.from(selected).plusMonths(by)), this::openPhotos);
         autosave.setRepeats(false);
 
         JPanel navigation = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
@@ -123,8 +135,6 @@ final class MainFrame extends JFrame {
         previous.setToolTipText("이전 달");
         JButton next = button("▶", () -> select(selected.plusMonths(1)));
         next.setToolTipText("다음 달");
-        navigation.add(previous);
-        navigation.add(next);
         navigation.add(button("오늘", () -> select(LocalDate.now())));
         navigation.add(openButton);
         excelButton.setToolTipText("일지를 엑셀로 내보내거나 엑셀에서 가져옵니다");
@@ -135,6 +145,7 @@ final class MainFrame extends JFrame {
         JButton searchButton = button("검색", this::showSearch);
         searchButton.setToolTipText("모든 일지에서 찾습니다 (Ctrl+F)");
         navigation.add(searchButton);
+        for (JButton item : List.of(previous, next)) item.setMargin(new Insets(2, 7, 2, 7));
         // 창이 좁아도 연월을 가리지 않게 좌우 여백을 줄인다.
         for (Component item : navigation.getComponents()) ((JButton) item).setMargin(new Insets(2, 7, 2, 7));
         root.registerKeyboardAction(e -> showSearch(), KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK),
@@ -147,7 +158,11 @@ final class MainFrame extends JFrame {
         left.setOpaque(false);
         left.add(meView);
         left.add(Box.createHorizontalStrut(12));
+        left.add(previous);
+        left.add(Box.createHorizontalStrut(4));
         left.add(monthButton);
+        left.add(Box.createHorizontalStrut(4));
+        left.add(next);
         header.add(left, BorderLayout.WEST);
         header.add(navigation, BorderLayout.EAST);
 
@@ -385,6 +400,7 @@ final class MainFrame extends JFrame {
         selected = date;
         track = file;
         monthButton.show(YearMonth.from(date));
+        mapMonth.show(YearMonth.from(date));
         try {
             DiaryForm form = store.readForm(date, file);
             String text = store.readText(date, file);
@@ -1304,64 +1320,105 @@ final class MainFrame extends JFrame {
         }
     }
 
-    private record MonthMap(List<TrackPath> paths, double meters, int unread, List<Stats.Entry> year) {}
+    /** 한 달 지도에 보여 줄 것.
+     *  @param year 그해의 모든 운동 */
+    record MonthMap(List<TrackPath> paths, double meters, int unread, List<Stats.Entry> year) {
+        /** @param years 이미 읽은 해의 운동. 새로 읽은 해를 더한다. */
+        static MonthMap read(DiaryStore store, YearMonth month, Map<Integer, List<Stats.Entry>> years) {
+            List<MonthMap> days = IntStream.rangeClosed(1, month.lengthOfMonth()).parallel()
+                    .mapToObj(day -> day(store, month.atDay(day))).toList();
+            return new MonthMap(days.stream().flatMap(d -> d.paths.stream()).toList(), days.stream().mapToDouble(MonthMap::meters).sum(),
+                    days.stream().mapToInt(MonthMap::unread).sum(), years.computeIfAbsent(month.getYear(), year -> {
+                try {
+                    return Stats.read(store, date -> date.getYear() == year);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }));
+        }
 
-    /** 보고 있는 달의 모든 경로를 한 지도에서 연다. */
+        private static MonthMap day(DiaryStore store, LocalDate date) {
+            List<TrackPath> paths = new ArrayList<>();
+            double meters = 0;
+            int unread = 0;
+            List<DiaryStore.Track> tracks = new ArrayList<>();
+            try {
+                tracks.addAll(store.tracks(date));
+                DiaryStore.Track route = store.route(date);
+                if (route != null) tracks.add(route);
+            } catch (IOException e) {
+                unread++;
+            }
+            for (DiaryStore.Track t : tracks) {
+                try {
+                    if (t.summary() == null) throw new IOException("읽을 수 없는 GPX");
+                    String name = t.file().getFileName().toString().equals(DiaryStore.ROUTE_FILE) ? "이은 경로"
+                            : t.fileName().replaceFirst("[ _]\\d{4}[-_.]\\d{2}[-_.]\\d{2}$", ""); // 앞에 날짜를 적으므로 뺀다.
+                    paths.add(GpxAnalyzer.readPath(t.file()).named(date.getDayOfMonth() + "일 " + name));
+                    meters += t.summary().distanceM();
+                } catch (IOException e) {
+                    unread++; // 읽지 못한 파일이 있어도 나머지는 보여 준다.
+                }
+            }
+            return new MonthMap(paths, meters, unread, List.of());
+        }
+    }
+
+    /** 한 달 지도를 보다가 다른 달로 옮긴다. 달력도 같은 달로 간다. */
+    private void openMonthOnMap(YearMonth month) {
+        select(sameDay(month));
+        openMonthOnMap();
+    }
+
+    /** 보고 있는 달의 모든 경로를 한 지도에서 연다. 바로 옮겨 볼 수 있게 앞뒤 달도 미리 읽어 둔다. */
     private void openMonthOnMap() {
         if (!save()) return;
         YearMonth month = YearMonth.from(selected);
-        DiaryStore from = store;
-        diary.setStatus(month.getMonthValue() + "월의 궤적을 읽는 중입니다…");
-        new SwingWorker<MonthMap, Void>() {
-            @Override
-            protected MonthMap doInBackground() throws IOException {
-                List<TrackPath> paths = new ArrayList<>();
-                double meters = 0;
-                int unread = 0;
-                for (int day = 1; day <= month.lengthOfMonth(); day++) {
-                    List<DiaryStore.Track> tracks = new ArrayList<>();
-                    try {
-                        tracks.addAll(from.tracks(month.atDay(day)));
-                        DiaryStore.Track route = from.route(month.atDay(day));
-                        if (route != null) tracks.add(route);
-                    } catch (IOException e) {
-                        unread++;
-                    }
-                    for (DiaryStore.Track t : tracks) {
-                        try {
-                            if (t.summary() == null) throw new IOException("읽을 수 없는 GPX");
-                            String name = t.file().getFileName().toString().equals(DiaryStore.ROUTE_FILE) ? "이은 경로"
-                                    : t.fileName().replaceFirst("[ _]\\d{4}[-_.]\\d{2}[-_.]\\d{2}$", ""); // 앞에 날짜를 적으므로 뺀다.
-                            paths.add(GpxAnalyzer.readPath(t.file()).named(day + "일 " + name));
-                            meters += t.summary().distanceM();
-                        } catch (IOException e) {
-                            unread++; // 읽지 못한 파일이 있어도 나머지는 보여 준다.
-                        }
-                    }
-                }
-                return new MonthMap(paths, meters, unread, Stats.read(from, date -> date.getYear() == month.getYear()));
-            }
+        boolean onMap = map.isShowing();
+        if (!onMap) { // 달력에서는 일지를 고칠 수 있으므로 새로 읽는다. 지도를 보는 동안에는 바뀌지 않는다.
+            monthMaps.clear();
+            monthYears = new ConcurrentHashMap<>();
+        }
+        CompletableFuture<MonthMap> reading = readMonthMap(month);
+        if (reading.isDone()) {
+            showMonthMap(month, reading);
+            return;
+        }
+        if (onMap) map.announce("궤적을 읽는 중…");
+        else diary.setStatus(month.getMonthValue() + "월의 궤적을 읽는 중입니다…");
+        reading.whenComplete((result, error) -> SwingUtilities.invokeLater(() -> {
+            // 여는 사이 다른 달로 옮겼거나, 달력으로 돌아갔거나, 새로 읽기 시작했으면 그만둔다.
+            if (monthMaps.get(month) != reading || !month.equals(YearMonth.from(selected))) return;
+            if (!onMap) diary.setStatus("");
+            if (onMap == map.isShowing()) showMonthMap(month, reading);
+        }));
+    }
 
-            @Override
-            protected void done() {
-                if (from != store || !month.equals(YearMonth.from(selected))) return; // 여는 사이 다른 달로 옮겼다.
-                try {
-                    MonthMap result = get();
-                    String missing = result.unread() > 0 ? " (읽지 못한 " + result.unread() + "개 제외)" : "";
-                    if (result.paths().isEmpty()) {
-                        diary.setStatus(month.getMonthValue() + "월에는 지도에 보여 줄 궤적이 없습니다." + missing);
-                        return;
-                    }
-                    diary.setStatus("");
-                    cards.show(root, "map");
-                    map.open(month.getYear() + "년 " + month.getMonthValue() + "월   궤적 " + result.paths().size() + "개" + missing
-                            + "   " + DiaryWriter.distance(result.meters()), result.paths(), null, List.of(), List.of(), null);
-                    map.showSums(new SumTable(month, result.year()));
-                } catch (InterruptedException | ExecutionException e) {
-                    diary.setStatus("궤적을 열지 못했습니다: " + e.getMessage());
-                }
-            }
-        }.execute();
+    private CompletableFuture<MonthMap> readMonthMap(YearMonth month) {
+        Map<Integer, List<Stats.Entry>> years = monthYears;
+        return monthMaps.computeIfAbsent(month, m -> CompletableFuture.supplyAsync(() -> MonthMap.read(store, m, years)));
+    }
+
+    private void showMonthMap(YearMonth month, CompletableFuture<MonthMap> read) {
+        MonthMap result;
+        try {
+            result = read.join();
+        } catch (CompletionException e) {
+            monthMaps.remove(month); // 다음에 다시 읽는다.
+            String problem = "궤적을 열지 못했습니다: " + e.getCause().getMessage();
+            if (map.isShowing()) map.announce(problem);
+            diary.setStatus(problem);
+            return;
+        }
+        String missing = result.unread() > 0 ? " (읽지 못한 " + result.unread() + "개 제외)" : "";
+        boolean none = result.paths().isEmpty(); // 궤적이 없어도 합계는 볼 수 있다.
+        cards.show(root, "map");
+        map.open((none ? "궤적 없음" : "궤적 " + result.paths().size() + "개") + missing
+                + (none ? "" : "   " + DiaryWriter.distance(result.meters())), result.paths(), null, List.of(), List.of(), null);
+        map.showSums(new SumTable(month, result.year()));
+        List<YearMonth> near = List.of(month.minusMonths(1), month, month.plusMonths(1));
+        monthMaps.keySet().retainAll(near);
+        near.forEach(this::readMonthMap);
     }
 
     private void openMap(List<DiaryStore.Track> tracks) {
