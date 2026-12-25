@@ -43,8 +43,31 @@ final class Stats {
 
     static final String NO_CLUB = "소속 없음";
 
-    /** 일지 한 건의 운동. 적지 않은 거리와 시간은 0이다. */
-    record Entry(LocalDate date, String type, String club, double km, Duration time) {}
+    /** 일지 한 건의 운동. 적지 않은 거리와 시간은 0이다.
+     *  @param announced 공지 칸이 공지인지 */
+    record Entry(LocalDate date, String type, String club, boolean announced, double km, Duration time) {}
+
+    /** 운동일지 엑셀의 합계와 같은 갈래. 한 운동이 여러 갈래에 든다. */
+    enum Category {
+        ALL("전체운동", e -> true),
+        /** 자전거를 뺀 운동. */
+        BAREFOOT("전체맨발", e -> !e.type.equals("자전거")),
+        HIKING("전체산행", e -> e.type.equals("등산")),
+        HANGSAN("행산전체", e -> e.club.equals("행산")),
+        HANGSAN_NOTICE("행산공지", e -> e.club.equals("행산") && e.announced);
+
+        final String label;
+        final java.util.function.Predicate<Entry> has;
+
+        Category(String label, java.util.function.Predicate<Entry> has) {
+            this.label = label;
+            this.has = has;
+        }
+
+        List<Entry> of(List<Entry> entries) {
+            return entries.stream().filter(has).toList();
+        }
+    }
 
     /** 한 구간의 합계. from과 to는 고른 기간 밖을 뺀 첫날과 끝날이고, name은 소속으로 묶었을 때만 있다. */
     record Bucket(String name, LocalDate from, LocalDate to, double km, Duration time, int count) {
@@ -56,8 +79,13 @@ final class Stats {
     private Stats() {}
 
     static List<Entry> read(DiaryStore store) throws IOException {
+        return read(store, date -> true);
+    }
+
+    static List<Entry> read(DiaryStore store, java.util.function.Predicate<LocalDate> wanted) throws IOException {
         List<Entry> result = new ArrayList<>();
         for (LocalDate date : store.dates()) {
+            if (!wanted.test(date)) continue;
             DiaryStore.Track route = store.route(date);
             boolean routeUsed = false;
             for (DiaryStore.Track t : store.journals(date, Stats::complete)) {
@@ -89,7 +117,8 @@ final class Stats {
         if (DiaryForm.uncounted(type)) return;
         if (km > 0 || !time.isZero() || !type.isEmpty()) {
             String club = club(form.shown(Field.CLUB));
-            to.add(new Entry(date, type, club.isEmpty() ? NO_CLUB : club, km, time));
+            to.add(new Entry(date, type, club.isEmpty() ? NO_CLUB : club,
+                    form.shown(Field.NOTICE).equals("공지"), km, time));
         }
     }
 
@@ -98,6 +127,13 @@ final class Stats {
         String club = name.strip();
         while (club.matches("[(（][^()（）]+[)）]")) club = club.substring(1, club.length() - 1).strip();
         return club;
+    }
+
+    /** 기간을 나누지 않은 합계. 날짜는 없다. */
+    static Bucket sum(List<Entry> entries) {
+        Bucket sum = new Bucket(null, null, null, 0, Duration.ZERO, 0);
+        for (Entry e : entries) sum = sum.plus(e);
+        return sum;
     }
 
     private static List<Bucket> byClub(List<Entry> entries, LocalDate from, LocalDate to) {

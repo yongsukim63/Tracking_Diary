@@ -553,6 +553,26 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void sumsMonthlyCategories() throws IOException {
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        hike(store, "2024-01-05", "행산 공지 야등 도구야", "등산", "8", "일반");
+        hike(store, "2024-01-06", "출근", "자전거", "20", "일반");
+        hike(store, "2024-01-07", "(행산) 공지 원정 설악산", "등산", "16", "일반");
+        hike(store, "2024-02-01", "행산 야등 북한산", "등산", "4", "일반");
+        hike(store, "2024-02-02", "아침", "달리기", "5", "일반");
+        List<Stats.Entry> entries = Stats.read(store);
+        List<String> sums = java.util.Arrays.stream(Stats.Category.values()).map(c -> c.label + Stats.group(c.of(entries),
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 2, 29), Stats.Unit.MONTH).stream().map(m -> (int) m.km()).toList()).toList();
+        assertEquals(List.of("전체운동[44, 9]", "전체맨발[24, 9]", "전체산행[24, 4]", "행산전체[24, 4]", "행산공지[24, 0]"), sums);
+        List<Stats.Entry> january = Stats.read(store, d -> d.getMonthValue() == 1);
+        assertEquals(44, Stats.sum(january).km());
+        assertEquals(3, Stats.sum(january).count());
+        SumTable table = new SumTable(java.time.YearMonth.of(2024, 1), entries);
+        assertEquals("전체맨발 24.0 km 4시간 33.0 km 8시간", java.util.Arrays.stream(table.getComponents())
+                .map(c -> ((javax.swing.JLabel) c).getText()).skip(11).limit(5).collect(java.util.stream.Collectors.joining(" ")));
+    }
+
+    @Test
     void leavesMotorizedTripsOutOfTotals() throws IOException {
         DiaryStore store = new DiaryStore(temp.resolve("store"));
         hike(store, "2024-01-05", "행산 도구야", "등산", "8", "일반");
@@ -827,7 +847,7 @@ class TrackingDiaryTest {
 
         List<Stats.Entry> rising = new ArrayList<>();
         // 1월 12km부터 달마다 2km씩 늘고, 5월은 아직 끝나지 않아 값이 작다.
-        for (int m = 1; m <= 5; m++) rising.add(new Stats.Entry(LocalDate.of(2025, m, 5), "", "", m == 5 ? 1 : 10 + 2 * m, Duration.ZERO));
+        for (int m = 1; m <= 5; m++) rising.add(new Stats.Entry(LocalDate.of(2025, m, 5), "", "", false, m == 5 ? 1 : 10 + 2 * m, Duration.ZERO));
         LocalDate today = LocalDate.of(2025, 5, 10);
         assertArrayEquals(new double[] {Double.NaN, Double.NaN, 14, 16, Double.NaN},
                 Stats.movingAverage(rising, LocalDate.of(2025, 1, 1), today, Stats.Unit.MONTH, today, Stats.Bucket::km), 1e-9);

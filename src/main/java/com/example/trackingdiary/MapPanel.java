@@ -35,6 +35,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -94,6 +95,10 @@ final class MapPanel extends JPanel {
     private static final int NAME_WAIT_MS = 3000;
     private final TileSource tiles;
 
+    /** 한 달의 경로를 볼 때 지도 왼쪽 위에 띄우는 합계. */
+    private final JPanel sums = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
+    private final JToggleButton sumButton = new JToggleButton("합계", true);
+
     private final MeView me;
 
     /** @param folder 지도 설정과 받은 타일을 둘 폴더
@@ -116,6 +121,11 @@ final class MapPanel extends JPanel {
         routeButton.addActionListener(e -> showRouteMenu());
         graphButton = button("그래프 ▼", "고도와 속도 그래프를 끄거나 켜고 높이를 바꿉니다", () -> {});
         graphButton.addActionListener(e -> showGraphMenu());
+        sumButton.setFont(Theme.font(Font.PLAIN, 13));
+        sumButton.setFocusable(false);
+        sumButton.setToolTipText("이 달과 이 해의 거리와 시간 표를 보이거나 감춥니다");
+        sumButton.addActionListener(e -> sums.setVisible(sumButton.isSelected()));
+        sums.setOpaque(false);
         title.putClientProperty("html.disable", true);
         title.setFont(Theme.font(Font.BOLD, 15));
         title.setForeground(Theme.TEXT);
@@ -128,6 +138,7 @@ final class MapPanel extends JPanel {
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         right.setOpaque(false);
         right.add(routeButton);
+        right.add(sumButton);
         right.add(mapButton);
         right.add(graphButton);
         right.add(button("전체 경로", "경로 전체가 보이게 맞추기", map::fit));
@@ -146,6 +157,7 @@ final class MapPanel extends JPanel {
         map.setLayout(new BorderLayout());
         credits.setOpaque(false);
         map.add(credits, BorderLayout.SOUTH);
+        map.add(sums, BorderLayout.NORTH);
         showSource();
         add(map, BorderLayout.CENTER);
         add(profile, BorderLayout.SOUTH);
@@ -163,6 +175,7 @@ final class MapPanel extends JPanel {
      *  @param editor 위치를 찍고 고친 결과를 보관할 곳. null이면 보기만 한다. */
     void open(String heading, List<TrackPath> tracks, TrackPath route, List<PhotoPin> photos,
               List<TrackPath.Place> places, Editor editor) {
+        showSums(null);
         this.heading = heading;
         this.tracks = tracks;
         this.route = route;
@@ -192,6 +205,16 @@ final class MapPanel extends JPanel {
         showPlaceNames();
         highlightStart(all);
         map.requestFocusInWindow();
+    }
+
+    /** 지금 연 지도에 합계 표를 띄운다. null이면 없앤다. */
+    void showSums(SumTable table) {
+        sums.removeAll();
+        if (table != null) sums.add(table);
+        sums.setVisible(table != null && sumButton.isSelected());
+        sumButton.setVisible(table != null);
+        map.revalidate();
+        map.repaint();
     }
 
     TileSource tiles() {

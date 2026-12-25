@@ -1304,7 +1304,7 @@ final class MainFrame extends JFrame {
         }
     }
 
-    private record MonthMap(List<TrackPath> paths, double meters, int unread) {}
+    private record MonthMap(List<TrackPath> paths, double meters, int unread, List<Stats.Entry> year) {}
 
     /** 보고 있는 달의 모든 경로를 한 지도에서 연다. */
     private void openMonthOnMap() {
@@ -1314,7 +1314,7 @@ final class MainFrame extends JFrame {
         diary.setStatus(month.getMonthValue() + "월의 궤적을 읽는 중입니다…");
         new SwingWorker<MonthMap, Void>() {
             @Override
-            protected MonthMap doInBackground() {
+            protected MonthMap doInBackground() throws IOException {
                 List<TrackPath> paths = new ArrayList<>();
                 double meters = 0;
                 int unread = 0;
@@ -1339,7 +1339,7 @@ final class MainFrame extends JFrame {
                         }
                     }
                 }
-                return new MonthMap(paths, meters, unread);
+                return new MonthMap(paths, meters, unread, Stats.read(from, date -> date.getYear() == month.getYear()));
             }
 
             @Override
@@ -1356,6 +1356,7 @@ final class MainFrame extends JFrame {
                     cards.show(root, "map");
                     map.open(month.getYear() + "년 " + month.getMonthValue() + "월   궤적 " + result.paths().size() + "개" + missing
                             + "   " + DiaryWriter.distance(result.meters()), result.paths(), null, List.of(), List.of(), null);
+                    map.showSums(new SumTable(month, result.year()));
                 } catch (InterruptedException | ExecutionException e) {
                     diary.setStatus("궤적을 열지 못했습니다: " + e.getMessage());
                 }
