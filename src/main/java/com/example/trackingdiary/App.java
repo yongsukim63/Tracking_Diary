@@ -29,7 +29,20 @@ public class App {
             Storage storage = new Storage(Path.of(System.getProperty("user.home")));
             Path root = findRoot(storage);
             if (root == null) System.exit(0);
-            new MainFrame(new DiaryStore(root), storage).setVisible(true);
+            Me me = Me.load(root).name().isBlank() ? askNickname(root) : Me.load(root);
+            if (me == null) System.exit(0);
+            String problem = null;
+            try {
+                root = storage.arrange(root, me.name()); // 예전 버전의 폴더를 닉네임 폴더로 옮긴다.
+            } catch (IOException e) {
+                problem = e.getMessage();
+            }
+            MainFrame frame = new MainFrame(new DiaryStore(root), storage);
+            frame.setVisible(true);
+            if (problem != null) {
+                JOptionPane.showMessageDialog(frame, "닉네임으로 폴더를 나누지 못해 지금 폴더를 그대로 씁니다. 다음에 켤 때 다시 해 봅니다.\n" + problem,
+                        TITLE, JOptionPane.WARNING_MESSAGE);
+            }
         });
     }
 
@@ -48,13 +61,33 @@ public class App {
         }
     }
 
+    /** 닉네임은 저장 폴더의 이름이 되므로 시작하기 전에 꼭 정하게 한다. 그만두면 null. */
+    private static Me askNickname(Path root) {
+        String hint = "";
+        while (true) {
+            String name = JOptionPane.showInputDialog(null, hint + "사용할 닉네임을 적어 주세요.\n"
+                    + "이 닉네임으로 폴더를 만들어 일지를 저장합니다. 나중에 내 설정에서 바꿀 수 있습니다.",
+                    TITLE, JOptionPane.QUESTION_MESSAGE);
+            if (name == null) return null;
+            hint = "닉네임을 정해야 시작할 수 있습니다.\n\n";
+            if (name.isBlank()) continue;
+            Me me = new Me(name.strip(), Me.load(root).avatar());
+            try {
+                me.save(root);
+                return me;
+            } catch (IOException e) {
+                hint = "닉네임을 저장하지 못했습니다: " + e.getMessage() + "\n\n";
+            }
+        }
+    }
+
     private static void choose(Storage storage) {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("일지가 있는 저장 폴더 선택");
         chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
         if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return;
         try {
-            Path target = Storage.target(chooser.getSelectedFile().toPath());
+            Path target = Storage.target(chooser.getSelectedFile().toPath(), "");
             if (!Storage.hasDiary(target) && JOptionPane.showConfirmDialog(null,
                     "이 폴더에는 일지가 없습니다. 여기서 새로 시작할까요?\n" + target, TITLE,
                     JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;

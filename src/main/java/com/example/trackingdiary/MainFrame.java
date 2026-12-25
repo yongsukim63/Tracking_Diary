@@ -171,9 +171,68 @@ final class MainFrame extends JFrame {
         MeDialog dialog = new MeDialog(this, store.root(), me, storage != null);
         dialog.setVisible(true);
         if (dialog.saved() == null) return;
+        String before = me.name();
         me = dialog.saved();
-        showMe();
-        if (dialog.moving()) chooseStorage();
+        MainFrame frame = renameFolder(before);
+        frame.showMe();
+        if (dialog.moving()) frame.chooseStorage();
+        else if (dialog.switching()) frame.choosePerson();
+    }
+
+    /** 닉네임이 바뀌었으면 저장 폴더의 이름도 바꾸고 새 창을 연다. 바꾸지 못하면 닉네임을 되돌린다. */
+    private MainFrame renameFolder(String before) {
+        if (storage == null || me.name().equals(before)) return this;
+        try {
+            if (!save()) throw new IOException("일기를 저장하지 못했습니다.");
+            Path root = storage.arrange(store.root(), me.name());
+            return root.equals(store.root()) ? this : reopen(root);
+        } catch (IOException e) {
+            warn("닉네임을 바꾸지 못했습니다.\n" + e.getMessage());
+            me = new Me(before, me.avatar());
+            try {
+                me.save(store.root());
+            } catch (IOException again) {
+                warn("닉네임을 되돌리지 못했습니다.\n" + again.getMessage());
+            }
+            return this;
+        }
+    }
+
+    /** 함께 쓰는 사람의 일지를 열거나 새 사람을 추가한다. */
+    private void choosePerson() {
+        if (!save()) return;
+        Path current = store.root().toAbsolutePath().normalize(), base = Storage.base(current);
+        if (base == null || base.equals(current)) {
+            warn(me.name().isBlank() ? "여러 사람이 쓰려면 먼저 내 닉네임을 정해 주세요."
+                    : "지금 저장 폴더는 사람별로 나뉘어 있지 않습니다. 저장 폴더를 먼저 바꿔 주세요.");
+            return;
+        }
+        try {
+            String add = "＋ 새 사람 추가";
+            List<String> choices = new ArrayList<>();
+            for (Path person : Storage.people(base)) if (!person.equals(current)) choices.add(person.getFileName().toString());
+            choices.add(add);
+            Object choice = JOptionPane.showInputDialog(this, "누구의 일지를 열까요?", "다른 사람으로 바꾸기",
+                    JOptionPane.QUESTION_MESSAGE, null, choices.toArray(), choices.get(0));
+            if (choice == null) return;
+            Path root = add.equals(choice) ? addPerson(base) : base.resolve(choice.toString());
+            if (root == null) return;
+            storage.use(root);
+            reopen(root);
+        } catch (IOException e) {
+            warn("사람을 바꾸지 못했습니다.\n" + e.getMessage());
+        }
+    }
+
+    /** 새 사람의 빈 저장 폴더를 만든다. 그만두면 null. */
+    private Path addPerson(Path base) throws IOException {
+        String name = JOptionPane.showInputDialog(this, "새로 쓸 사람의 닉네임을 적어 주세요.", "새 사람 추가", JOptionPane.QUESTION_MESSAGE);
+        if (name == null || name.isBlank()) return null;
+        Path root = base.resolve(Storage.folderName(name));
+        if (!Storage.isEmpty(root)) throw new IOException("같은 이름의 폴더가 이미 있습니다: " + root);
+        Files.createDirectories(root);
+        new Me(name.strip(), null).save(root);
+        return root;
     }
 
     private void chooseStorage() {
@@ -184,7 +243,7 @@ final class MainFrame extends JFrame {
         if (chooser.showDialog(this, "이 폴더로") != JFileChooser.APPROVE_OPTION) return;
         Path chosen = chooser.getSelectedFile().toPath();
         try {
-            moveStorage(Storage.target(chosen));
+            moveStorage(Storage.target(chosen, me.name()));
         } catch (IOException e) {
             warn("이 폴더로 바꿀 수 없습니다.\n" + e.getMessage());
         }

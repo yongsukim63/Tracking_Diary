@@ -49,15 +49,61 @@ class StorageTest {
     }
 
     @Test
-    void picksASeparateFolderUnlessItIsEmptyOrADiary() throws IOException {
-        Path photos = Files.createDirectories(temp.resolve("사진"));
-        Files.createDirectories(photos.resolve("2024-05-01")); // 날짜 이름의 사진 폴더는 일지가 아니다.
-        assertEquals(photos.resolve("TrackingDiary"), Storage.target(photos));
-        assertEquals(temp.getRoot().resolve("TrackingDiary"), Storage.target(temp.getRoot()));
-        Path empty = Files.createDirectories(temp.resolve("빈 폴더"));
-        assertEquals(empty, Storage.target(empty));
-        Path diary = diary("old");
-        assertEquals(diary, Storage.target(diary));
+    void picksTheNicknameFolder() throws IOException {
+        Path photos = Files.createDirectories(temp.resolve("사진/2024-05-01")).getParent(); // 날짜 이름의 사진 폴더는 일지가 아니다.
+        assertEquals(photos.resolve("TrackingDiary/생마"), Storage.target(photos, "생마"));
+        assertEquals(photos.resolve("TrackingDiary"), Storage.target(photos, ""));
+        assertEquals(temp.getRoot().resolve("TrackingDiary/생마"), Storage.target(temp.getRoot(), "생마"));
+        Path other = diary("TrackingDiary/친구");
+        assertEquals(other, Storage.target(other, "생마"));
+        assertEquals(temp.resolve("TrackingDiary/생마"), Storage.target(temp, "생마"));
+        assertEquals(temp.resolve("TrackingDiary/생마"), Storage.target(temp.resolve("TrackingDiary"), "생마"));
+        assertThrows(IOException.class, () -> Storage.target(temp, ""));
+    }
+
+    @Test
+    void makesSafeFolderNames() {
+        assertEquals("", Storage.folderName("  "));
+        assertEquals("a_b_c", Storage.folderName("a/b\\c."));
+        assertEquals("_", Storage.folderName("..."));
+        assertEquals("_CON", Storage.folderName("CON"));
+        assertEquals("_2026-05-03", Storage.folderName("2026-05-03"));
+    }
+
+    @Test
+    void movesTheOldFolderIntoTheNicknameAndFollowsChanges() throws IOException {
+        Storage storage = new Storage(temp);
+        Path old = diary("TrackingDiary");
+        assertEquals(old, storage.arrange(old, ""));
+        Path mine = storage.arrange(old, "생마");
+        assertEquals(temp.resolve("TrackingDiary/생마"), mine);
+        assertEquals(mine, storage.root());
+        assertEquals("북한산", new DiaryStore(mine).readText(LocalDate.of(2026, 5, 3)));
+        assertEquals(mine, storage.arrange(mine, "생마"));
+        Path friend = diary("TrackingDiary/친구");
+        assertEquals(List.of(mine, friend), Storage.people(old));
+        assertThrows(IOException.class, () -> storage.arrange(mine, "친구"));
+        assertEquals(mine, storage.root());
+        Path renamed = storage.arrange(mine, "산사람");
+        assertEquals("북한산", new DiaryStore(renamed).readText(LocalDate.of(2026, 5, 3)));
+        assertEquals(List.of(renamed, friend), Storage.people(old));
+        try (Stream<Path> files = Files.list(temp)) {
+            assertTrue(files.noneMatch(f -> f.getFileName().toString().contains("moving")));
+        }
+    }
+
+    @Test
+    void putsTheOldFolderBackWhenItCannotMove() throws IOException {
+        Storage storage = new Storage(temp);
+        Path old = diary("TrackingDiary");
+        try (java.io.RandomAccessFile open = new java.io.RandomAccessFile(old.resolve("2026-05-03/정상.jpg").toFile(), "r")) {
+            // Windows에서는 안의 파일이 열려 있으면 폴더 이름을 바꿀 수 없다.
+            if (System.getProperty("os.name").startsWith("Windows")) {
+                assertThrows(IOException.class, () -> storage.arrange(old, "생마"));
+                assertEquals(old, storage.root());
+                assertEquals("북한산", new DiaryStore(old).readText(LocalDate.of(2026, 5, 3)));
+            }
+        }
     }
 
     @Test

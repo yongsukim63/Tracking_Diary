@@ -25,6 +25,7 @@ final class MeDialog extends JDialog {
     private BufferedImage avatar;
     private Me saved;
     private boolean moving;
+    private boolean switching;
 
     /** @param movable 저장 폴더를 바꿀 수 있는지 */
     MeDialog(Window owner, Path root, Me me, boolean movable) {
@@ -67,6 +68,10 @@ final class MeDialog extends JDialog {
         JPanel fields = new JPanel(new GridLayout(0, 1, 0, 10));
         fields.add(naming);
         fields.add(storage);
+        JButton people = button("다른 사람으로 바꾸기", this::switchPerson);
+        people.setToolTipText("함께 쓰는 사람의 일지를 열거나 새 사람을 추가합니다");
+        people.setEnabled(movable);
+        photo.add(people);
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         buttons.add(button("저장", this::save));
         buttons.add(button("취소", this::dispose));
@@ -88,6 +93,16 @@ final class MeDialog extends JDialog {
     /** 저장 폴더를 바꾸겠다고 했는지. */
     boolean moving() {
         return moving;
+    }
+
+    /** 다른 사람의 일지로 바꾸겠다고 했는지. */
+    boolean switching() {
+        return switching;
+    }
+
+    private void switchPerson() {
+        save();
+        switching = saved != null;
     }
 
     /** 고친 프로필을 먼저 저장하고 창을 닫는다. 옮기는 일은 부른 쪽에서 한다. */
@@ -115,6 +130,11 @@ final class MeDialog extends JDialog {
     }
 
     private void save() {
+        if (name.getText().isBlank()) {
+            JOptionPane.showMessageDialog(this, "닉네임을 적어 주세요. 닉네임으로 저장 폴더를 만듭니다.", getTitle(), JOptionPane.WARNING_MESSAGE);
+            name.requestFocusInWindow();
+            return;
+        }
         Me next = new Me(name.getText().strip(), avatar);
         try {
             next.save(root);

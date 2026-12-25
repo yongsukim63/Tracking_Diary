@@ -2,6 +2,7 @@ package com.example.trackingdiary;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileSystemException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -10,15 +11,20 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 
-/** 일지와 사진, 영상, 설정을 모두 두는 저장 폴더의 위치. 사용자가 다른 드라이브로 옮길 수 있다. */
+/**
+ * 일지와 사진, 영상, 설정을 모두 두는 저장 폴더의 위치. 사용자가 다른 드라이브로 옮길 수 있다.
+ * 여러 사람이 쓸 수 있게 TrackingDiary 아래에 닉네임으로 폴더를 나눈다. 닉네임이 없으면 TrackingDiary를 그대로 쓴다.
+ */
 final class Storage {
     static final String NAME = "TrackingDiary";
     /** 다시 받을 수 있는 지도 조각은 옮기지 않는다. */
     private static final String MAP_CACHE = "map-cache";
+    private static final String DAY = "\\d{4}-\\d{2}-\\d{2}";
     private static final List<String> MARKERS =
             List.of("shoes.txt", "profile.txt", "map.properties", "folders.properties");
 
@@ -53,12 +59,112 @@ final class Storage {
         Files.move(temp, pointer, StandardCopyOption.REPLACE_EXISTING);
     }
 
-    /** 고른 폴더에서 실제로 쓸 폴더. 다른 파일과 섞이지 않게 필요하면 그 안에 새 폴더를 둔다. */
-    static Path target(Path chosen) throws IOException {
+    /** 사람마다의 폴더가 모인 TrackingDiary 폴더. 그런 폴더에 있지 않으면 null. */
+    static Path base(Path root) {
+        Path folder = root.toAbsolutePath().normalize();
+        if (isBase(folder.getParent())) return folder.getParent();
+        return isBase(folder) ? folder : null;
+    }
+
+    private static boolean isBase(Path folder) {
+        return folder != null && folder.getFileName() != null && folder.getFileName().toString().equalsIgnoreCase(NAME);
+    }
+
+    /** 닉네임을 폴더 이름으로 쓸 수 있게 고친다. 닉네임이 없으면 빈 글. */
+    static String folderName(String nickname) {
+        String name = nickname.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").replaceAll("\\s+", " ").strip();
+        if (name.codePointCount(0, name.length()) > 50) name = name.substring(0, name.offsetByCodePoints(0, 50));
+        name = name.replaceAll("[. ]+$", "");
+        if (name.isEmpty()) return nickname.isBlank() ? "" : "_";
+        boolean reserved = name.matches("(?i)(con|prn|aux|nul|com\\d|lpt\\d)(\\..*)?") || name.matches(DAY)
+                || name.equalsIgnoreCase(MAP_CACHE) || name.equalsIgnoreCase("blog");
+        return reserved ? "_" + name : name;
+    }
+
+    /** TrackingDiary 아래에 있는 사람마다의 폴더. */
+    static List<Path> people(Path base) throws IOException {
+        if (!Files.isDirectory(base)) return List.of();
+        List<Path> people = new ArrayList<>();
+        try (DirectoryStream<Path> folders = Files.newDirectoryStream(base,
+                p -> !p.getFileName().toString().matches(DAY) && Files.isDirectory(p))) {
+            for (Path folder : folders) if (hasDiary(folder)) people.add(folder);
+        }
+        people.sort(Comparator.comparing(p -> p.getFileName().toString()));
+        return people;
+    }
+
+    /**
+     * 저장 폴더의 이름을 닉네임에 맞춘다. 같은 드라이브 안에서 이름만 바꾸므로 파일은 복사하지 않는다.
+     *
+     * @return 앞으로 쓸 저장 폴더. 바꿀 것이 없으면 root
+     */
+    Path arrange(Path root, String nickname) throws IOException {
+        Path folder = root.toAbsolutePath().normalize(), base = base(folder);
+        String name = folderName(nickname);
+        if (base == null || name.isEmpty() || !Files.isDirectory(folder)) return root;
+        Path target = base.resolve(name);
+        if (target.equals(folder)) return root;
+        boolean whole = folder.equals(base);
+        if (whole && !people(base).isEmpty()) {
+            throw new IOException("다른 사람의 폴더와 섞여 있어 나눌 수 없습니다: " + base);
+        }
+        if (!isEmpty(target)) throw new IOException("같은 이름의 폴더가 이미 있습니다: " + target);
+        // 도중에 꺼져도 빈 일지로 시작하지 않도록 위치를 먼저 적는다.
+        boolean chosen = Files.exists(pointer);
+        use(target);
+        Path moving = base.resolveSibling(NAME + "-moving-" + System.currentTimeMillis());
+        boolean aside = false;
+        try {
+            if (whole) {
+                rename(folder, moving);
+                aside = true;
+                Files.createDirectory(base);
+                rename(moving, target);
+            } else {
+                Files.deleteIfExists(target);
+                rename(folder, target);
+            }
+            return target;
+        } catch (IOException e) {
+            if (aside) {
+                Files.deleteIfExists(base);
+                rename(moving, folder);
+            }
+            if (chosen) use(folder);
+            else Files.deleteIfExists(pointer);
+            throw new IOException("폴더 이름을 바꾸지 못했습니다. 탐색기나 다른 프로그램에서 이 폴더를 열어 두었다면 닫아 주세요.\n" + folder, e);
+        }
+    }
+
+    /** 백신이나 색인 프로그램이 폴더를 잠깐 붙잡고 있을 수 있어 막히면 조금 기다렸다 다시 해 본다. */
+    private static void rename(Path from, Path to) throws IOException {
+        for (int left = 20; ; left--) {
+            try {
+                Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+                return;
+            } catch (FileSystemException e) {
+                if (left == 0) throw e;
+                try {
+                    Thread.sleep(150);
+                } catch (InterruptedException stop) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /** 고른 폴더에서 실제로 쓸 폴더. 일지가 있는 폴더는 그대로 쓰고, 아니면 그 안의 TrackingDiary/닉네임으로 한다. */
+    static Path target(Path chosen, String nickname) throws IOException {
         Path folder = chosen.toAbsolutePath().normalize();
-        if (folder.getFileName() == null) return folder.resolve(NAME); // 드라이브 맨 위
-        boolean own = folder.getFileName().toString().equalsIgnoreCase(NAME) || isEmpty(folder) || hasDiary(folder);
-        return own ? folder : folder.resolve(NAME);
+        if (hasDiary(folder)) return folder;
+        Path base = base(folder) == null ? folder.resolve(NAME) : base(folder);
+        if (hasDiary(base)) return base;
+        String name = folderName(nickname);
+        if (name.isEmpty() && !people(base).isEmpty()) {
+            throw new IOException("다른 사람의 일지가 있는 폴더입니다. TrackingDiary 안에서 쓸 사람의 폴더를 골라 주세요.");
+        }
+        return name.isEmpty() ? base : base.resolve(name);
     }
 
     static boolean isEmpty(Path folder) throws IOException {
@@ -73,7 +179,7 @@ final class Storage {
         if (!Files.isDirectory(folder)) return false;
         if (MARKERS.stream().anyMatch(name -> Files.isRegularFile(folder.resolve(name)))) return true;
         try (DirectoryStream<Path> days = Files.newDirectoryStream(folder,
-                p -> p.getFileName().toString().matches("\\d{4}-\\d{2}-\\d{2}") && Files.isDirectory(p))) {
+                p -> p.getFileName().toString().matches(DAY) && Files.isDirectory(p))) {
             for (Path day : days) {
                 if (Files.exists(day.resolve("diary.txt")) || Files.exists(day.resolve("diary.form"))) return true;
                 try (Stream<Path> files = Files.list(day)) {
@@ -122,7 +228,7 @@ final class Storage {
                 });
             }
             Files.deleteIfExists(target); // 비어 있는 폴더만 지워진다.
-            Files.move(temp, target);
+            rename(temp, target);
         } catch (IOException | RuntimeException e) {
             discard(temp);
             throw e;
