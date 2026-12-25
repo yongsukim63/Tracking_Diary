@@ -217,6 +217,7 @@ final class ExcelDiary {
     private static DiaryForm tidy(DiaryForm form) {
         Map<Field, String> values = new EnumMap<>(Field.class);
         form.values().forEach((field, value) -> {
+            if (field == Field.HEART && form.number(field) == 0) return; // 엑셀의 0처럼 재지 않은 것으로 본다.
             LocalTime time = field == Field.START || field == Field.END ? form.time(field) : null;
             boolean number = NUMBERS.contains(field) && !Double.isNaN(form.number(field));
             values.put(field, time != null ? DiaryForm.format(field, time) : number ? plain(form.number(field)) : value);

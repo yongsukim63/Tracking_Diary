@@ -494,6 +494,41 @@ class TrackingDiaryTest {
     }
 
     @Test
+    void readsNoticeFromAnywhereInName() {
+        for (String[] row : new String[][] {
+                {"행산 공지 야등 도구야", "공지", "야등"}, {"행산 야등 공지 도구야", "공지", "야등"},
+                {"천지 공지 우면야등", "공지", "야등"}, {"행산 공지 도구야", "공지", "비공지"},
+                {"행산 공지 해외원정 후지산", "공지", "해외원정"}, {"천지 수서야등", "비공지", "야등"},
+                {"팔공지맥1구간", "비공지", "비공지"}, {"행산 비공지 근교", "비공지", "근교"}}) {
+            DiaryForm form = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, row[0]);
+            assertEquals(List.of(row[1], row[2]),
+                    List.of(form.shown(DiaryForm.Field.NOTICE), form.shown(DiaryForm.Field.NOTICE_KIND)), row[0]);
+        }
+    }
+
+    @Test
+    void fillsDefaultsOnlyInNewJournals() throws IOException {
+        DiaryForm fresh = DiaryForm.EMPTY.orDefaults("");
+        assertEquals("맑음", fresh.get(DiaryForm.Field.WEATHER));
+        assertEquals("0", fresh.get(DiaryForm.Field.HEART));
+        assertEquals("일반", fresh.get(DiaryForm.Field.FEATURE));
+        assertEquals(DiaryForm.EMPTY, DiaryForm.EMPTY.orDefaults("예전 일기"), "이미 쓴 일지는 채우지 않는다");
+        DiaryForm old = DiaryForm.EMPTY.with(DiaryForm.Field.NAME, "북한산");
+        assertEquals(old, old.orDefaults(""));
+
+        assertEquals(DiaryForm.EMPTY, fresh.withoutDefaults(" "), "기본값뿐이면 일지로 남기지 않는다");
+        assertEquals(fresh, fresh.withoutDefaults("새 일기"));
+        DiaryForm rainy = fresh.with(DiaryForm.Field.WEATHER, "비");
+        assertEquals(rainy, rainy.withoutDefaults(""));
+
+        DiaryStore store = new DiaryStore(temp.resolve("store"));
+        store.addJournal(LocalDate.of(2026, 5, 3), "새 일기", fresh.with(DiaryForm.Field.NAME, "북한산"));
+        Path file = temp.resolve("일지.xlsx");
+        ExcelDiary.write(store, d -> true, file);
+        assertEquals(1, ExcelDiary.plan(store, file).same(), "심박수 0은 엑셀에서 빈칸으로 읽어도 같은 일지다");
+    }
+
+    @Test
     void exportsAndImportsExcel() throws IOException {
         DiaryStore store = new DiaryStore(temp.resolve("store"));
         LocalDate day = LocalDate.of(2024, 1, 4);

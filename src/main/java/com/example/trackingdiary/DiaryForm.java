@@ -28,6 +28,8 @@ record DiaryForm(Map<Field, String> values) {
     }
 
     static final DiaryForm EMPTY = new DiaryForm(Map.of());
+    /** 새 일지에 미리 채워 두는 값. */
+    static final DiaryForm DEFAULTS = new DiaryForm(Map.of(Field.WEATHER, "맑음", Field.HEART, "0", Field.FEATURE, "일반"));
     static final List<String> WEATHERS = List.of("맑음", "구름 조금", "흐림", "안개", "비", "소나기", "눈", "강풍");
     static final List<String> TYPES = List.of("등산", "걷기", "조깅", "지속", "인터벌", "달리기", "대체훈련", "자전거", "기타");
     static final List<String> FEATURES = List.of("일반", "정기산행", "교육산행");
@@ -54,6 +56,16 @@ record DiaryForm(Map<Field, String> values) {
 
     String get(Field field) {
         return values.getOrDefault(field, "");
+    }
+
+    /** 아직 아무것도 적지 않은 일지면 기본값을, 아니면 적힌 그대로 준다. */
+    DiaryForm orDefaults(String text) {
+        return isEmpty() && text.isBlank() ? DEFAULTS : this;
+    }
+
+    /** 기본값 말고는 적은 것이 없는 일지면 빈 입력칸을 준다. 열어 보기만 한 날에 일지가 생기지 않게 한다. */
+    DiaryForm withoutDefaults(String text) {
+        return equals(DEFAULTS) && text.isBlank() ? EMPTY : this;
     }
 
     boolean isEmpty() {
@@ -109,14 +121,15 @@ record DiaryForm(Map<Field, String> values) {
         return (field == Field.END ? SECONDS : MINUTES).format(time);
     }
 
-    /** 운동명으로 정해지는 값. 엑셀의 소속, 공지, 공지종류(공지내용) 열 수식과 같다. */
+    /** 운동명으로 정해지는 값. 엑셀의 소속, 공지, 공지종류(공지내용) 열 수식을 따르되,
+     *  공지는 띄어 쓴 낱말이면 어디에 있어도 알아본다. "팔공지맥"처럼 낱말 속에 든 것은 공지가 아니다. */
     String derived(Field field) {
         String name = get(Field.NAME);
         if (name.isEmpty()) return "";
         return switch (field) {
             case CLUB -> List.of("천지", "행산", "(행산)", "그린").stream().filter(name::startsWith).findFirst().orElse("개인");
-            case NOTICE -> List.of("천지 공지", "행산 공지", "(행산) 공지").stream().anyMatch(name::startsWith) ? "공지" : "비공지";
-            case NOTICE_KIND -> List.of("야등", "근교", "원정").stream().filter(name::contains).findFirst()
+            case NOTICE -> List.of(name.split(" ")).contains("공지") ? "공지" : "비공지";
+            case NOTICE_KIND -> List.of("야등", "근교", "해외원정", "원정").stream().filter(name::contains).findFirst()
                     .orElse(name.contains("해외") ? "해외원정" : "비공지");
             default -> "";
         };

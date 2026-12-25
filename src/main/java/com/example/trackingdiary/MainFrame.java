@@ -365,8 +365,9 @@ final class MainFrame extends JFrame {
         monthButton.show(YearMonth.from(date));
         try {
             DiaryForm form = store.readForm(date, file);
-            diary.showText(date, store.readText(date, file), true);
-            diary.showForm(form, shoeNames());
+            String text = store.readText(date, file);
+            diary.showText(date, text, true);
+            diary.showForm(form.orDefaults(text), shoeNames());
             diary.setStatus("");
         } catch (IOException e) {
             diary.showText(date, "", false); // 읽지 못한 일기를 빈 내용으로 덮어쓰지 않게 막는다.
@@ -449,7 +450,7 @@ final class MainFrame extends JFrame {
         autosave.stop();
         if (!dirty) return true;
         String text = diary.text();
-        DiaryForm form = diary.form();
+        DiaryForm form = diary.form().withoutDefaults(text);
         try {
             store.writeText(selected, track, text);
             store.writeForm(selected, track, form);
@@ -508,7 +509,7 @@ final class MainFrame extends JFrame {
                 boolean asked = false;
                 if (imported.size() == 1 && files.size() == 1 && diary.isEditable()
                         && (track == null || DiaryStore.isNote(track))
-                        && (!diary.text().isBlank() || !diary.form().isEmpty())
+                        && (!diary.text().isBlank() || !diary.form().withoutDefaults(diary.text()).isEmpty())
                         && loose.get(imported.get(0).date).size() == (imported.get(0).date.equals(selected) ? 1 : 0)) {
                     Imported i = imported.get(0);
                     if (!putInJournal(selected, track, i.file.toPath(), i.summary)) return;
@@ -1080,7 +1081,7 @@ final class MainFrame extends JFrame {
     private void openBlog() {
         if (!diary.isEditable() || !save()) return;
         String text = diary.text();
-        DiaryForm form = diary.form();
+        DiaryForm form = diary.form().withoutDefaults(text);
         DayRecord record = records.getOrDefault(selected, DayRecord.EMPTY);
         if (text.isBlank() && form.isEmpty()) {
             diary.setStatus("블로그에 올릴 내용이 없습니다. 일지를 먼저 적어 주세요.");
