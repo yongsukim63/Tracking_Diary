@@ -113,7 +113,12 @@ final class TileSource {
         }
     }
 
+    private String url(MapSource source, TileKey tile) throws IOException, InterruptedException {
+        return template(source).replace("{z}", "" + tile.z()).replace("{x}", "" + tile.x()).replace("{y}", "" + tile.y());
+    }
+
     private byte[] bytes(MapSource source, TileKey tile) throws IOException, InterruptedException {
+        if (!source.storable()) return download(url(source, tile));
         Path file = folder.resolve(source.name()).resolve(tile.z() + "-" + tile.x() + "-" + tile.y() + ".tile");
         boolean stored = Files.exists(file);
         if (stored && Files.getLastModifiedTime(file).toInstant().isAfter(Instant.now().minus(FRESH))) {
@@ -121,9 +126,7 @@ final class TileSource {
         }
         byte[] body;
         try {
-            String url = template(source).replace("{z}", "" + tile.z())
-                    .replace("{x}", "" + tile.x()).replace("{y}", "" + tile.y());
-            body = download(url);
+            body = download(url(source, tile));
         } catch (IOException e) {
             if (stored) return Files.readAllBytes(file); // 연결이 안 되면 오래된 지도라도 보여 준다.
             throw e;

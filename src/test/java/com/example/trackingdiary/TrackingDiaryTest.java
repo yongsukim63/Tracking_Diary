@@ -1277,6 +1277,11 @@ class TrackingDiaryTest {
         standard.save(file);
         assertEquals(standard, MapSettings.load(file, MapSettings.PLACES));
         assertEquals(MapSettings.DEFAULT, MapSettings.load(file), "위치를 찍는 지도에서만 쓴다");
+        MapSettings esri = new MapSettings(MapSource.ESRI, true, true);
+        esri.save(file);
+        assertEquals(esri, MapSettings.load(file));
+        assertTrue(MapSource.ESRI.raster() && !esri.showsContours());
+        assertFalse(MapSource.ESRI.storable(), "이용 조건 때문에 보관하거나 영상에 쓰지 않는다");
         Files.writeString(file, "map=CONTOURS");
         assertEquals(MapSettings.DEFAULT, MapSettings.load(file), "겹치는 지도는 바탕이 될 수 없다");
     }

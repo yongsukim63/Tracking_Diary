@@ -567,7 +567,7 @@ final class MapView extends JComponent {
         if (chosen.base() == MapSource.MAPSFORGE) {
             return new Rendered(offline(chosen.offline(), scale).render(key), false);
         }
-        if (chosen.base() == MapSource.SATELLITE && !unnamed) {
+        if (chosen.base().photo() && !unnamed) {
             try {
                 source.load(MapSource.OPENFREEMAP, key.data(MapSource.OPENFREEMAP));
             } catch (IOException e) {
@@ -618,7 +618,7 @@ final class MapView extends JComponent {
                 for (int i = 0; i < 4; i++) {
                     int dx = i % 2, dy = i / 2;
                     TileKey part = new TileKey(key.z() + 1, key.x() * 2 + dx, key.y() * 2 + dy);
-                    g.drawImage(source.loadImage(from, part), dx * half, dy * half, half, half, null);
+                    drawPart(g, from, part, dx * half, dy * half, half);
                 }
             } else {
                 int parts = 1 << (key.z() - from.maxZoom);
@@ -629,6 +629,18 @@ final class MapView extends JComponent {
             g.dispose();
         }
         return image;
+    }
+
+    /** 타일 한 장을 그린다. Esri처럼 곳에 따라 큰 배율의 사진이 없으면 넓게 찍은 사진에서 그 자리를 잘라 키운다. */
+    private void drawPart(Graphics2D g, MapSource from, TileKey part, int x, int y, int size) throws IOException, InterruptedException {
+        BufferedImage image = source.loadImage(from, part);
+        int up = 0;
+        while (image == null && from == MapSource.ESRI && up < part.z()) image = source.loadImage(from, part.ancestor(++up));
+        if (image == null) return;
+        int parts = 1 << up;
+        Graphics2D clipped = (Graphics2D) g.create(x, y, size, size);
+        clipped.drawImage(image, -(part.x() & (parts - 1)) * size, -(part.y() & (parts - 1)) * size, size * parts, size * parts, null);
+        clipped.dispose();
     }
 
     private MapStyle.Layer layer(MapSource from, TileKey key) throws IOException, InterruptedException {
@@ -871,7 +883,7 @@ final class MapView extends JComponent {
     private List<LabelKey> labelKeys(TileKey key) {
         List<LabelKey> keys = new ArrayList<>();
         if (!settings.base().raster()) keys.add(new LabelKey(settings.base(), key.data(settings.base())));
-        if (settings.base() == MapSource.SATELLITE) keys.add(new LabelKey(MapSource.OPENFREEMAP, key.data(MapSource.OPENFREEMAP)));
+        if (settings.base().photo()) keys.add(new LabelKey(MapSource.OPENFREEMAP, key.data(MapSource.OPENFREEMAP)));
         if (settings.showsContours()) keys.add(new LabelKey(MapSource.CONTOURS, key.data(MapSource.CONTOURS)));
         return keys;
     }

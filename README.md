@@ -56,7 +56,7 @@ java -jar target/tracking-diary-1.0.0.jar
 
 ## 지도
 
-지도 화면 오른쪽 위의 **지도** 메뉴에서 고릅니다. 모두 OpenStreetMap 자료로 만든 공개 지도이며 API 키가 필요 없습니다.
+지도 화면 오른쪽 위의 **지도** 메뉴에서 고릅니다. 위성사진을 빼면 모두 OpenStreetMap 자료로 만든 공개 지도이며, API 키는 필요 없습니다.
 
 | 지도 | 특징 |
 |---|---|
@@ -66,8 +66,10 @@ java -jar target/tracking-diary-1.0.0.jar
 | [OpenStreetMap US](https://tiles.openstreetmap.us) | 비상업적 소량 사용만 무료 |
 | [OpenStreetMap 표준](https://operations.osmfoundation.org/policies/tiles/) | BRouter 웹의 기본 지도. **지도에서 위치 찍기**와 **위치 보기·고치기**에서만 쓰며, 그 화면의 기본 지도. 그림으로 제공되어 글자 크기는 바뀌지 않음 |
 | [OpenTopoMap](https://opentopomap.org) | 등고선과 음영이 그려진 등산용 지형도. 그림으로 제공되어 글자 크기는 바뀌지 않음 |
+| 위성사진 | 전 세계 [Sentinel-2](https://s2maps.eu) 사진(약 10m). 크게 확대하면 흐려짐 |
+| [위성사진 (Esri)](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) | 확대해도 선명한 전 세계 사진. 선명한 정도는 지역마다 다름. [이용 조건](https://www.esri.com/content/dam/arcgisonline/docs/tou_summary.pdf)에서 타일을 모아 두는 것을 막으므로 보관하지 않고 영상에도 쓰지 않음 |
 
-같은 메뉴에서 등고선과 음영기복(VersaTiles 제공)을 겹칠 수 있습니다. 그림으로 제공되는 OpenStreetMap 표준과 OpenTopoMap은 제외입니다. 위치를 찍는 화면에서 고른 지도는 기록을 보는 지도와 따로 기억합니다. 이 화면은 어느 바탕지도에서나 등산로와 임도(VersaTiles 제공)를 파란 점선으로 강조하며, 같은 메뉴의 **등산로 강조**로 끕니다.
+같은 메뉴에서 등고선과 음영기복(VersaTiles 제공)을 겹칠 수 있습니다. 그림으로 제공되는 OpenStreetMap 표준과 OpenTopoMap, 위성사진은 제외입니다. 위치를 찍는 화면에서 고른 지도는 기록을 보는 지도와 따로 기억합니다. 이 화면은 어느 바탕지도에서나 등산로와 임도(VersaTiles 제공)를 파란 점선으로 강조하며, 같은 메뉴의 **등산로 강조**로 끕니다.
 
 ### Mapsforge 지도 (오프라인)
 
@@ -80,7 +82,7 @@ java -jar target/tracking-diary-1.0.0.jar
 
 GPX 파일과 사진은 전송하지 않지만, 보고 있는 지역의 타일 번호는 지도 서버에 요청됩니다.
 **경로 만들기**를 누르면 찍은 위치의 좌표가 [BRouter](https://brouter.de) 공개 서버로 전송됩니다. 이름과 일기는 보내지 않습니다.
-받은 지도는 저장 폴더의 `map-cache`에 보관하며 지워도 됩니다.
+받은 지도는 Esri 위성사진을 빼고 저장 폴더의 `map-cache`에 보관하며 지워도 됩니다.
 
 ## 저장 위치
 

@@ -30,6 +30,13 @@ enum MapSource {
             "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg", false, false, 14,
             List.of(new Credit("Sentinel-2 cloudless – s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
                     "https://s2maps.eu"), new Credit("OpenFreeMap", "https://openfreemap.org"), Credit.OPENMAPTILES, Credit.OSM)),
+    /** 이용 조건이 타일을 모아 두는 것을 막으므로 화면에 보이는 만큼만 받고, 디스크에 보관하거나 영상에 쓰지 않는다.
+     *  사진이 없는 곳에서 안내 그림 대신 404를 받으려고 blankTile을 끈다. https://www.esri.com/content/dam/arcgisonline/docs/tou_summary.pdf */
+    ESRI("위성사진 (Esri)", "확대해도 선명함, 선명한 정도는 지역마다 다름",
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false", false, false, 19,
+            List.of(new Credit("Powered by Esri", "https://www.esri.com"),
+                    new Credit("Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community", "https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9"),
+                    new Credit("OpenFreeMap", "https://openfreemap.org"), Credit.OPENMAPTILES, Credit.OSM)),
     /** 내려받지 않고 {@link OfflineMap}이 그린다. */
     MAPSFORGE("Mapsforge", "", "", false, false, 0,
             List.of(new Credit("Mapsforge", "https://github.com/mapsforge/mapsforge"), Credit.OSM)),
@@ -54,7 +61,7 @@ enum MapSource {
     }
 
     /** 인터넷에서 받아 바탕에 까는 지도. */
-    static final List<MapSource> BASES = List.of(OPENFREEMAP, OPENSTREETMAP, VERSATILES, OSM_US, OPENTOPOMAP, SATELLITE);
+    static final List<MapSource> BASES = List.of(OPENFREEMAP, OPENSTREETMAP, VERSATILES, OSM_US, OPENTOPOMAP, SATELLITE, ESRI);
 
     final String label;
     final String description;
@@ -69,7 +76,17 @@ enum MapSource {
 
     /** 글자와 등고선까지 다 그려진 그림인지. */
     boolean raster() {
-        return this == OSM_STANDARD || this == OPENTOPOMAP || this == SATELLITE || this == MAPSFORGE || this == ELEVATION;
+        return this == OSM_STANDARD || this == OPENTOPOMAP || photo() || this == MAPSFORGE || this == ELEVATION;
+    }
+
+    /** 글자가 없는 위성사진인지. 지명을 OpenFreeMap에서 가져와 얹는다. */
+    boolean photo() {
+        return this == SATELLITE || this == ESRI;
+    }
+
+    /** 받은 타일을 디스크에 보관하고, 영상에 쓸 만큼 한꺼번에 받아도 되는지. */
+    boolean storable() {
+        return this != ESRI;
     }
 
     MapSource(String label, String description, String url, boolean indexed, boolean shortbread, int maxZoom,

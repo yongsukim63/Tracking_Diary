@@ -74,8 +74,9 @@ final class VideoDialog extends JDialog {
         this.photos = photos;
         title = new JTextField(name, 24);
         length.setSelectedIndex(1);
-        background = new JComboBox<>(new String[] {"지금 보는 지도 (" + settings.label() + ")"});
-        if (settings.base() != MapSource.SATELLITE) background.addItem("위성사진");
+        background = new JComboBox<>();
+        if (settings.base().storable()) background.addItem("지금 보는 지도 (" + settings.label() + ")");
+        if (settings.base() != MapSource.SATELLITE) background.addItem("위성사진 (Sentinel-2)");
         usePhotos = new JCheckBox("이 날짜의 사진 " + photos.size() + "장 넣기", !photos.isEmpty());
         usePhotos.setEnabled(!photos.isEmpty());
 
@@ -162,7 +163,7 @@ final class VideoDialog extends JDialog {
         RouteVideo.Options options = new RouteVideo.Options(wide ? 1280 : 720, wide ? 720 : 1280, seconds, me.avatar(),
                 title.getText().isBlank() ? "나의 기록" : title.getText().strip(), me.name().isEmpty() ? subtitle : me.name() + "  ·  " + subtitle,
                 kind.getSelectedIndex() == 0);
-        MapSettings used = background.getSelectedIndex() == 0 ? settings : settings.withBase(MapSource.SATELLITE);
+        MapSettings used = background.getSelectedIndex() == 0 && settings.base().storable() ? settings : settings.withBase(MapSource.SATELLITE);
         List<Path> chosen = usePhotos.isSelected() ? photos : List.of();
         working(true);
         status.setText("지도와 고도 자료를 받는 중…");
