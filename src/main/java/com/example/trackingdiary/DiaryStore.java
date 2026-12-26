@@ -452,15 +452,31 @@ public final class DiaryStore {
     }
 
     /** 사진 사본을 해당 날짜에 보관한다. 같은 사진이 이미 있으면 false. */
-    public synchronized boolean addPhoto(LocalDate date, Path source) throws IOException {
+    public boolean addPhoto(LocalDate date, Path source) throws IOException {
+        return addPhoto(date, source, false);
+    }
+
+    /** @param korean 해외에서 시계를 한국 시각으로 둔 카메라의 사진인지 */
+    synchronized boolean addPhoto(LocalDate date, Path source, boolean korean) throws IOException {
         Photos.load(source, 16); // 읽을 수 없는 파일은 보관하지 않는다.
         String name = source.getFileName().toString();
         int dot = name.lastIndexOf('.');
-        return keep(dir(date), source, photos(date), name.substring(0, dot), name.substring(dot)) != null;
+        Path kept = keep(dir(date), source, photos(date), name.substring(0, dot), name.substring(dot));
+        if (kept != null && korean) {
+            try {
+                KoreanClock.add(kept);
+            } catch (IOException e) {
+                Files.deleteIfExists(kept); // 시각을 잘못 아는 사진을 남기지 않는다.
+                deleteIfEmpty(kept.getParent());
+                throw e;
+            }
+        }
+        return kept != null;
     }
 
     public void removePhoto(Path file) throws IOException {
         Files.deleteIfExists(file);
+        KoreanClock.remove(file);
         Photos.forget(file);
         deleteIfEmpty(file.getParent());
     }

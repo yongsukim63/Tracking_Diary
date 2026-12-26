@@ -40,12 +40,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
+import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
@@ -58,6 +60,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JProgressBar;
+import javax.swing.JRadioButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
@@ -123,6 +126,11 @@ final class MainFrame extends JFrame {
         this.store = store;
         this.storage = storage;
         TimeZones.remember(store.root().resolve("time-zones.txt"));
+        try {
+            KoreanClock.remember(store.root().resolve("photo-korean-time.txt"));
+        } catch (IOException e) {
+            warn("한국 시각으로 찍은 사진의 목록을 읽지 못했습니다: " + e.getMessage());
+        }
         shoes = new ShoeStore(store.root());
         me = Me.load(store.root());
         meView = new MeView(36, me, this::editMe);
@@ -1100,9 +1108,89 @@ final class MainFrame extends JFrame {
         }
     }
 
-    /** 선택한 날짜에 사진을 보관한다. */
+    /** 고른 사진 가운데 선택한 날짜에 찍은 것만 보관한다. 나머지는 알리고, 원하면 함께 넣는다. */
     void importPhotos(List<File> files) {
         LocalDate date = selected;
+        List<TrackSummary> tracks = records.getOrDefault(date, DayRecord.EMPTY).summaries();
+        diary.setStatus("사진의 촬영 날짜를 확인하는 중…");
+        new SwingWorker<PhotoDay.Check, Void>() {
+            @Override
+            protected PhotoDay.Check doInBackground() {
+                return PhotoDay.check(files, date, tracks);
+            }
+
+            @Override
+            protected void done() {
+                diary.setStatus("");
+                try {
+                    PhotoDay.Check check = get();
+                    boolean korean = false;
+                    if (!check.cameras().isEmpty()) {
+                        JRadioButton local = new JRadioButton(), home = new JRadioButton();
+                        if (JOptionPane.showConfirmDialog(MainFrame.this, clockQuestion(check, local, home), "사진 추가",
+                                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+                        korean = home.isSelected();
+                    }
+                    List<File> chosen = choosePhotos(date, korean ? check.korean() : check.local());
+                    if (!chosen.isEmpty()) keepPhotos(date, chosen, korean ? check.cameras() : Set.of());
+                } catch (InterruptedException | ExecutionException e) {
+                    warn("사진을 확인하지 못했습니다: " + e.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    /** 해외 산행에서 시차를 적지 않은 카메라의 시계가 어느 시각이었는지 묻는 내용. */
+    static Object[] clockQuestion(PhotoDay.Check check, JRadioButton local, JRadioButton korean) {
+        DateTimeFormatter time = DateTimeFormatter.ofPattern("M월 d일 HH:mm");
+        local.setText("현지 시각  (첫 사진을 찍은 때: 현지 " + check.taken().format(time) + ")");
+        korean.setText("한국 시각  (첫 사진을 찍은 때: 현지 " + check.moved().format(time) + ")");
+        ButtonGroup group = new ButtonGroup();
+        group.add(local);
+        group.add(korean);
+        (check.guess() ? korean : local).setSelected(true);
+        return new Object[] {"해외 산행입니다. 사진 " + check.cameras().size() + "장에는 어느 나라 시각인지 적혀 있지 않습니다.\n"
+                + "찍을 때 카메라 시계는 어느 시각이었나요?", " ", local, korean, " ",
+                "산행 시간: 현지 " + check.start().format(time) + " ~ " + check.end().format(time) + "\n"
+                + "시계가 다른 카메라의 사진이 섞여 있으면 취소하고 카메라별로 따로 올려 주세요."};
+    }
+
+    /** 날짜가 맞지 않는 사진이 있으면 보여 주고 어떻게 할지 묻는다.
+     *  @return 보관할 사진. 취소하면 빈 목록 */
+    private List<File> choosePhotos(LocalDate date, PhotoDay day) {
+        List<File> chosen = new ArrayList<>(day.same());
+        if (day.other().isEmpty() && day.unknown().isEmpty()) return chosen;
+        List<Object> message = new ArrayList<>();
+        message.add(day.same().isEmpty() ? date + "에 찍은 사진이 없습니다."
+                : date + "에 찍은 사진 " + day.same().size() + "장만 올립니다.");
+        JCheckBox other = new JCheckBox("다른 날 찍은 사진 " + day.other().size() + "장도 넣기");
+        if (!day.other().isEmpty()) {
+            message.add(" ");
+            message.add(photoNames(day.other().stream().map(o -> o.file().getName() + "  (" + o.taken() + ")").toList()));
+            message.add(other);
+        }
+        JCheckBox unknown = new JCheckBox("촬영 날짜를 알 수 없는 사진 " + day.unknown().size() + "장도 넣기");
+        if (!day.unknown().isEmpty()) {
+            message.add(" ");
+            message.add(photoNames(day.unknown().stream().map(File::getName).toList()));
+            message.add(unknown);
+        }
+        if (JOptionPane.showConfirmDialog(this, message.toArray(), "사진 추가", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return List.of();
+        if (other.isSelected()) day.other().forEach(o -> chosen.add(o.file()));
+        if (unknown.isSelected()) chosen.addAll(day.unknown());
+        return chosen;
+    }
+
+    /** 많이 골라도 창이 화면을 넘지 않게 앞의 몇 장만 적는다. */
+    private static String photoNames(List<String> names) {
+        int shown = 6;
+        return String.join("\n", names.subList(0, Math.min(shown, names.size())))
+                + (names.size() > shown ? "\n… 외 " + (names.size() - shown) + "장" : "");
+    }
+
+    /** @param korean 카메라 시계가 한국 시각이었던 해외 사진 */
+    private void keepPhotos(LocalDate date, List<File> files, Set<File> korean) {
         List<String> notices = new ArrayList<>();
         diary.setStatus("사진을 추가하는 중…");
         new SwingWorker<Integer, Void>() {
@@ -1111,7 +1199,7 @@ final class MainFrame extends JFrame {
                 int added = 0;
                 for (File file : files) {
                     try {
-                        if (store.addPhoto(date, file.toPath())) added++;
+                        if (store.addPhoto(date, file.toPath(), korean.contains(file))) added++;
                         else notices.add(file.getName() + ": " + date + "에 이미 있는 사진입니다.");
                     } catch (IOException | RuntimeException e) {
                         notices.add(file.getName() + ": " + e.getMessage());

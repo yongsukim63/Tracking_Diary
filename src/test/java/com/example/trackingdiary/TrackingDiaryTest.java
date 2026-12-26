@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -1029,6 +1031,78 @@ class TrackingDiaryTest {
         assertEquals(List.of(37.0, 37.01, 37.02), pins.stream().limit(3).map(PhotoPin::lat).toList());
         assertEquals(List.of(true, true, true, false), pins.stream().map(PhotoPin::byTime).toList());
         assertEquals(1, PhotoPin.place(List.of(gps, local), List.of()).size());
+    }
+
+    @Test
+    void keepsOnlyPhotosOfTheDay() throws IOException {
+        BufferedImage image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        File same = taggedPhoto(temp.resolve("same.jpg"), image, "2026:05:03 09:00:00", null, null).toFile();
+        File before = taggedPhoto(temp.resolve("before.jpg"), image, "2026:05:02 23:00:00", null, null).toFile();
+        File night = taggedPhoto(temp.resolve("night.jpg"), image, "2026:05:04 01:50:00", null, null).toFile();
+        File later = taggedPhoto(temp.resolve("later.jpg"), image, "2026:05:04 09:00:00", null, null).toFile();
+        File none = photo("none.jpg", 8, 8, 1).toFile();
+        File heic = temp.resolve("a.heic").toFile();
+        List<File> all = List.of(same, before, night, later, none, heic);
+
+        PhotoDay plain = PhotoDay.check(all, day, List.of()).local();
+        assertEquals(List.of(same, heic), plain.same(), "읽을 수 없는 형식은 보관할 때 까닭을 알린다");
+        assertEquals(List.of(before, night, later), plain.other().stream().map(PhotoDay.Other::file).toList());
+        assertEquals(LocalDate.of(2026, 5, 2), plain.other().get(0).taken());
+        assertEquals(List.of(none), plain.unknown());
+
+        // 5월 3일 22시부터 이튿날 1시까지 걸은 야간 산행
+        TrackSummary hike = GpxAnalyzer.analyze(gpx("<trk><trkseg>" + pt(37, "1", "2026-05-03T13:00:00Z")
+                + pt(37.01, "1", "2026-05-03T16:00:00Z") + "</trkseg></trk>"));
+        assertEquals(List.of(same, night, heic), PhotoDay.check(all, day, List.of(hike)).local().same());
+
+        // 네팔의 5월 3일 22시는 한국 시각으로 두었던 휴대폰에는 4일 1시 15분이다.
+        File phone = taggedPhoto(temp.resolve("phone.jpg"), image, "2026:05:04 01:15:00", "+09:00", null).toFile();
+        TrackSummary nepal = GpxAnalyzer.analyze(gpx("<trk><trkseg><trkpt lat=\"27.98\" lon=\"86.83\"><time>2026-05-03T03:15:00Z</time></trkpt>"
+                + "<trkpt lat=\"27.99\" lon=\"86.83\"><time>2026-05-03T05:15:00Z</time></trkpt></trkseg></trk>"));
+        assertEquals(List.of(phone), PhotoDay.check(List.of(phone), day, List.of(nepal)).local().same());
+        assertTrue(PhotoDay.check(List.of(phone), day, List.of()).local().same().isEmpty());
+    }
+
+    @Test
+    void asksClockOfCamerasAbroad() throws IOException {
+        BufferedImage image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+        LocalDate day = LocalDate.of(2026, 5, 3);
+        // 네팔 5월 3일 18:00~22:00. 한국은 21:15부터 이튿날 1:15까지다.
+        String gpx = "<trk><trkseg><trkpt lat=\"27.98\" lon=\"86.83\"><time>2026-05-03T12:15:00Z</time></trkpt>"
+                + "<trkpt lat=\"28.08\" lon=\"86.83\"><time>2026-05-03T16:15:00Z</time></trkpt></trkseg></trk>";
+        TrackSummary nepal = GpxAnalyzer.analyze(gpx(gpx));
+        File camera = taggedPhoto(temp.resolve("camera.jpg"), image, "2026:05:04 01:00:00", null, null).toFile();
+        File phone = taggedPhoto(temp.resolve("phone.jpg"), image, "2026:05:03 19:00:00", "+05:45", null).toFile();
+        File old = taggedPhoto(temp.resolve("old.jpg"), image, "2026:05:03 19:00:00", null, new double[] {27.99, 86.83}).toFile();
+        List<File> all = List.of(camera, phone, old);
+
+        PhotoDay.Check check = PhotoDay.check(all, day, List.of(nepal));
+        assertEquals(java.util.Set.of(camera), check.cameras(), "시차나 위치가 적힌 휴대폰 사진은 묻지 않는다");
+        assertTrue(check.guess());
+        assertEquals(LocalDateTime.of(2026, 5, 3, 21, 45), check.moved());
+        assertEquals(all, check.korean().same());
+        File local = taggedPhoto(temp.resolve("local.jpg"), image, "2026:05:03 18:30:00", null, null).toFile();
+        assertFalse(PhotoDay.check(List.of(local), day, List.of(nepal)).guess());
+
+        TrackSummary korea = GpxAnalyzer.analyze(gpx("<trk><trkseg>" + pt(37, "1", "2026-05-03T01:00:00Z")
+                + pt(37.01, "1", "2026-05-03T02:00:00Z") + "</trkseg></trk>"));
+        assertTrue(PhotoDay.check(all, day, List.of(korea)).cameras().isEmpty(), "국내 산행에서는 묻지 않는다");
+
+        // 고른 시각은 다시 켠 뒤에도 경로 위의 자리를 찾는 데 쓰고, 사진을 지우면 잊는다.
+        Path root = temp.resolve("clock"), list = root.resolve("photo-korean-time.txt");
+        DiaryStore store = new DiaryStore(root);
+        Files.createDirectories(root);
+        KoreanClock.remember(list);
+        assertTrue(store.addPhoto(day, camera.toPath(), true));
+        KoreanClock.remember(list);
+        Path kept = store.photos(day).get(0);
+        TrackPath track = GpxAnalyzer.readPath(gpx(gpx));
+        assertEquals(28.08, PhotoPin.place(List.of(kept), List.of(track)).get(0).lat(), 0.01);
+        store.removePhoto(kept);
+        assertEquals("", Files.readString(list));
+        assertTrue(store.addPhoto(day, camera.toPath()));
+        assertNull(Photos.info(store.photos(day).get(0)).offset());
     }
 
     @Test

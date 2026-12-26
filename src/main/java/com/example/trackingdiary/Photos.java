@@ -145,6 +145,10 @@ final class Photos {
     record Info(int orientation, LocalDateTime taken, ZoneOffset offset, Double lat, Double lon) {
         static final Info NONE = new Info(1, null, null, null, null);
 
+        Info at(ZoneOffset offset) {
+            return new Info(orientation, taken, offset, lat, lon);
+        }
+
         boolean hasPlace() {
             return lat != null && lon != null;
         }
@@ -166,7 +170,8 @@ final class Photos {
                 byte[] data = in.readNBytes(length);
                 if (data.length < length) return Info.NONE;
                 if (marker == 0xFFE1 && length > 14 && data[0] == 'E' && data[1] == 'x' && data[2] == 'i' && data[3] == 'f') {
-                    return new Exif(ByteBuffer.wrap(data, 6, length - 6).slice()).info();
+                    Info info = new Exif(ByteBuffer.wrap(data, 6, length - 6).slice()).info();
+                    return info.offset == null && KoreanClock.has(file) ? info.at(KoreanClock.OFFSET) : info;
                 }
             }
         } catch (IOException | RuntimeException e) {
