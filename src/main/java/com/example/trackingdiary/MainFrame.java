@@ -121,7 +121,7 @@ final class MainFrame extends JFrame {
     }
 
     MainFrame(DiaryStore store, Storage storage) {
-        super("트래킹 다이어리");
+        super("TrackingDiaryHS");
         setIconImages(AppIcon.images());
         this.store = store;
         this.storage = storage;
@@ -314,7 +314,7 @@ final class MainFrame extends JFrame {
             return;
         }
         if (Storage.hasDiary(target)) {
-            if (!confirm("이 폴더에는 이미 트래킹 다이어리의 일지가 있습니다.\n" + target
+            if (!confirm("이 폴더에는 이미 TrackingDiaryHS의 일지가 있습니다.\n" + target
                     + "\n\n지금 일지는 옮기지 않고, 그 폴더의 일지로 바꿔 열까요?")) return;
             storage.use(target);
             reopen(target);

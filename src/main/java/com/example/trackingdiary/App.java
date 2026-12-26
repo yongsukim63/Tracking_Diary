@@ -9,7 +9,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 public class App {
-    private static final String TITLE = "트래킹 다이어리";
+    private static final String TITLE = "TrackingDiaryHS";
 
     public static void main(String[] args) {
         // 일부 그래픽 드라이버에서 Java의 Direct3D 가속이 JVM을 강제 종료시키므로 끈다. AWT를 쓰기 전에 설정해야 한다.

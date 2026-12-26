@@ -5,10 +5,10 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>com.example</groupId>
-  <artifactId>tracking-diary</artifactId>
+  <artifactId>tracking-diary-hs</artifactId>
   <version>1.0.0</version>
   <packaging>jar</packaging>
-  <name>Tracking_Diary</name>
+  <name>TrackingDiaryHS</name>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>

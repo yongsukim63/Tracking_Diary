@@ -14,7 +14,7 @@ import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.stream.Stream;
 
-/** 산과 정상까지 이어진 경로를 그린 앱 아이콘. 실행 파일용 TrackingDiary.ico도 이 그림으로 만든다. */
+/** 산과 정상까지 이어진 경로를 그린 앱 아이콘. 실행 파일용 TrackingDiaryHS.ico도 이 그림으로 만든다. */
 final class AppIcon {
     private AppIcon() {}
 

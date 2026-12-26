@@ -1,4 +1,4 @@
-# Tracking_Diary
+# TrackingDiaryHS
 
 GPX 파일과 사진을 달력에 일기로 남기는 데스크톱 앱입니다. (Java 17 / Maven / Swing)
 
@@ -6,7 +6,7 @@ GPX 파일과 사진을 달력에 일기로 남기는 데스크톱 앱입니다.
 
 ```bash
 mvn package
-java -jar target/tracking-diary-1.0.0.jar
+java -jar target/tracking-diary-hs-1.0.0.jar
 ```
 
 ## 사용법
