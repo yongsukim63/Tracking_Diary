@@ -1025,8 +1025,8 @@ class TrackingDiaryTest {
         TrackPath track = GpxAnalyzer.readPath(gpx("<trk><trkseg>" + pt(37.00, "1", "2026-05-02T23:00:00Z")
                 + pt(37.01, "1", "2026-05-02T23:15:00Z") + pt(37.02, "1", "2026-05-02T23:30:00Z") + "</trkseg></trk>"));
         List<PhotoPin> pins = PhotoPin.place(List.of(gps, local, utc, early, other, zero, none), List.of(track));
-        assertEquals(List.of(utc, early, local, gps), pins.stream().map(PhotoPin::file).toList());
-        assertEquals(List.of(37.02, 37.0, 37.01), pins.stream().limit(3).map(PhotoPin::lat).toList());
+        assertEquals(List.of(early, local, utc, gps), pins.stream().map(PhotoPin::file).toList());
+        assertEquals(List.of(37.0, 37.01, 37.02), pins.stream().limit(3).map(PhotoPin::lat).toList());
         assertEquals(List.of(true, true, true, false), pins.stream().map(PhotoPin::byTime).toList());
         assertEquals(1, PhotoPin.place(List.of(gps, local), List.of()).size());
     }
@@ -1203,7 +1203,7 @@ class TrackingDiaryTest {
 
     @Test
     void usesLocalTimeOfTrack() throws IOException {
-        assertEquals(java.util.Optional.of(SEOUL), TimeZones.find(36.73, 129.33));
+        assertEquals(SEOUL, TimeZones.find(36.73, 129.33));
         assertEquals(ZoneId.of("Asia/Kathmandu"), TimeZones.at(27.98, 86.83));
         assertEquals(ZoneId.of("Africa/Dar_es_Salaam"), TimeZones.at(-3.07, 37.35));
         // 네팔은 UTC+5:45라 한국으로는 이튿날 새벽인 기록도 그곳에서는 전날 저녁이다.
@@ -1214,6 +1214,39 @@ class TrackingDiaryTest {
         // 여름의 알프스는 서머타임(UTC+2)
         assertEquals(java.time.ZoneOffset.ofHours(2),
                 TimeZones.at(45.98, 7.66).getRules().getOffset(java.time.Instant.parse("2026-07-01T00:00:00Z")));
+    }
+
+    @Test
+    void remembersTimeZones() throws IOException {
+        Path file = temp.resolve("time-zones.txt");
+        try {
+            TimeZones.remember(file);
+            assertEquals(ZoneId.of("Asia/Kathmandu"), TimeZones.at(27.981, 86.831));
+            assertEquals("27.981\t86.831\tAsia/Kathmandu\n", Files.readString(file));
+            // 적어 둔 시간대를 자료에서 다시 찾지 않고 그대로 쓴다. 알아볼 수 없는 줄은 건너뛴다.
+            Files.writeString(file, "x\n1.0\t2.0\tNo/Where\n37.5\t127.0\tAsia/Tokyo\n");
+            TimeZones.remember(file);
+            assertEquals(ZoneId.of("Asia/Tokyo"), TimeZones.at(37.5, 127));
+            assertThrows(IOException.class, () -> TimeZones.at(95, 0), "찾지 못하면 PC의 시간대로 짐작하지 않는다");
+        } finally {
+            TimeZones.remember(temp.resolve("none.txt")); // 다른 시험에 영향을 주지 않는다.
+        }
+    }
+
+    @Test
+    void matchesPhotosFromPhoneLeftOnKoreanTime() throws IOException {
+        // 네팔(+05:45)에서 한국 시각으로 둔 휴대폰. 같은 길을 되돌아오며 11:00에 찍은 사진이다.
+        BufferedImage image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+        Path file = taggedPhoto(temp.resolve("nepal.jpg"), image, "2026:05:03 14:15:00", "+09:00", new double[] {27.98, 86.83});
+        Path unplaced = taggedPhoto(temp.resolve("nepal2.jpg"), image, "2026:05:03 14:15:00", "+09:00", null);
+        TrackPath track = GpxAnalyzer.readPath(gpx("<trk><trkseg>"
+                + "<trkpt lat=\"27.98\" lon=\"86.83\"><time>2026-05-03T03:15:00Z</time></trkpt>"
+                + "<trkpt lat=\"27.99\" lon=\"86.83\"><time>2026-05-03T04:15:00Z</time></trkpt>"
+                + "<trkpt lat=\"27.98\" lon=\"86.83\"><time>2026-05-03T05:15:00Z</time></trkpt></trkseg></trk>"));
+        for (PhotoPin pin : PhotoPin.place(List.of(file, unplaced), List.of(track))) {
+            assertEquals(java.time.LocalDateTime.of(2026, 5, 3, 11, 0), pin.taken());
+            assertEquals(27.98, pin.lat(), 1e-6);
+        }
     }
 
     @Test

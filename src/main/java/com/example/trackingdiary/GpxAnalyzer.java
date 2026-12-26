@@ -65,7 +65,7 @@ public final class GpxAnalyzer {
                 profile(gpx.waypoints, segments));
     }
 
-    private static Profile profile(List<Waypoint> waypoints, List<List<Point>> segments) {
+    private static Profile profile(List<Waypoint> waypoints, List<List<Point>> segments) throws IOException {
         List<Profile.Sample> samples = new ArrayList<>();
         Point start = segments.get(0).get(0);
         boolean hasTime = segments.stream().flatMap(List::stream).anyMatch(p -> p.time != null);

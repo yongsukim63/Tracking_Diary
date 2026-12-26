@@ -1,5 +1,6 @@
 package com.example.trackingdiary;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -34,8 +35,9 @@ public record TrackSummary(
         return start != null;
     }
 
-    /** 출발한 곳의 시간대. */
-    ZoneId zone() {
+    /** 출발한 곳의 시간대. 시간 정보가 없으면 쓸 일이 없으므로 PC의 시간대를 준다. 알 수 없으면 예외를 던진다. */
+    ZoneId zone() throws IOException {
+        if (!hasTime()) return ZoneId.systemDefault();
         double[] first = route.get(0).get(0);
         return TimeZones.at(first[0], first[1]);
     }

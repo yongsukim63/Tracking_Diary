@@ -1,5 +1,6 @@
 package com.example.trackingdiary;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -51,7 +52,7 @@ public final class DiaryWriter {
     }
 
     /** 따로 있던 GPX 일지를 다른 일지에 넣을 때의 글. 고친 적 없는 초안은 버리고, 직접 쓴 글은 뒤에 붙인다. */
-    static String join(String text, DiaryForm form, String gpxText, DiaryForm gpxForm, TrackSummary t, LocalDate date) {
+    static String join(String text, DiaryForm form, String gpxText, DiaryForm gpxForm, TrackSummary t, LocalDate date) throws IOException {
         String draft = draft(t, date, t.zone());
         boolean untouched = gpxText.isBlank() || gpxText.strip().equals(draft.strip())
                 || gpxText.strip().equals(syncAll(draft, gpxForm).strip());

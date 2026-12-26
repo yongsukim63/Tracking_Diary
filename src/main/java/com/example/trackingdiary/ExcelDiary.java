@@ -143,8 +143,13 @@ final class ExcelDiary {
             List<DiaryStore.Track> day = existing.get(row.date);
             if (day == null) existing.put(row.date, day = new ArrayList<>(store.journals(row.date)));
             // 같은 시각에 시작한 일지가 둘이면 이름까지 같은 것을 먼저 고른다.
-            DiaryStore.Track old = day.stream().filter(t -> matches(row.form, t))
-                    .min(Comparator.comparing(t -> !t.form().get(Field.NAME).equals(row.form.get(Field.NAME)))).orElse(null);
+            DiaryStore.Track old = null;
+            for (DiaryStore.Track t : day) {
+                if (!matches(row.form, t)) continue;
+                boolean named = t.form().get(Field.NAME).equals(row.form.get(Field.NAME));
+                if (old == null || named) old = t;
+                if (named) break;
+            }
             if (old == null) {
                 added.add(row);
                 continue;
@@ -215,7 +220,7 @@ final class ExcelDiary {
     }
 
     /** 같은 날 출발 시각이 같거나, 이름이 같고 출발 시각이 어긋나지 않으면 같은 일지로 본다. */
-    private static boolean matches(DiaryForm row, DiaryStore.Track track) {
+    private static boolean matches(DiaryForm row, DiaryStore.Track track) throws IOException {
         DiaryForm old = track.form();
         if (track.summary() != null) old = old.fill(DiaryWriter.form(track.summary(), track.summary().zone()));
         LocalTime a = row.time(Field.START), b = old.time(Field.START);

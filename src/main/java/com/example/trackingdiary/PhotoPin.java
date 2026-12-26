@@ -10,7 +10,7 @@ import java.util.List;
 /**
  * 지도에 올릴 사진 한 장.
  *
- * @param taken  촬영한 곳의 시각. 모르면 null
+ * @param taken  경로와 같은 시간대로 맞춘 촬영 시각. 사진에 시차가 없으면 적힌 시각 그대로. 모르면 null
  * @param byTime GPS가 없어 촬영 시각을 경로와 맞춰 찾은 위치인지
  */
 record PhotoPin(Path file, double lat, double lon, LocalDateTime taken, boolean byTime) {
@@ -22,12 +22,14 @@ record PhotoPin(Path file, double lat, double lon, LocalDateTime taken, boolean 
         List<PhotoPin> pins = new ArrayList<>();
         for (Path file : photos) {
             Photos.Info info = Photos.info(file);
-            if (info.hasPlace()) {
-                pins.add(new PhotoPin(file, info.lat(), info.lon(), info.taken(), false));
-            } else if (info.taken() != null) {
-                Profile.Sample at = sampleAt(info, tracks);
-                if (at != null) pins.add(new PhotoPin(file, at.lat(), at.lon(), info.taken(), true));
+            Profile.Sample at = info.taken() == null ? null : sampleAt(info, tracks);
+            LocalDateTime taken = info.taken();
+            // 해외에서도 한국 시각으로 둔 휴대폰의 사진을, 경로와 같은 현지 시각으로 보고 견준다.
+            if (at != null && info.offset() != null) {
+                taken = taken.atOffset(info.offset()).atZoneSameInstant(at.time().getZone()).toLocalDateTime();
             }
+            if (info.hasPlace()) pins.add(new PhotoPin(file, info.lat(), info.lon(), taken, false));
+            else if (at != null) pins.add(new PhotoPin(file, at.lat(), at.lon(), taken, true));
         }
         pins.sort(Comparator.comparing(PhotoPin::taken, Comparator.nullsLast(Comparator.naturalOrder())));
         return pins;

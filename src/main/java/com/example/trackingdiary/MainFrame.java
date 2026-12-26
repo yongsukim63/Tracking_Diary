@@ -122,6 +122,7 @@ final class MainFrame extends JFrame {
         setIconImages(AppIcon.images());
         this.store = store;
         this.storage = storage;
+        TimeZones.remember(store.root().resolve("time-zones.txt"));
         shoes = new ShoeStore(store.root());
         me = Me.load(store.root());
         meView = new MeView(36, me, this::editMe);
@@ -722,7 +723,13 @@ final class MainFrame extends JFrame {
         List<DiaryStore.Track> journals = looseJournals(date);
         if (journals.isEmpty()) return;
         TrackSummary t = gpx.summary();
-        LocalTime start = t.hasTime() ? t.start().atZone(t.zone()).toLocalTime() : null;
+        LocalTime start;
+        try {
+            start = t.hasTime() ? t.start().atZone(t.zone()).toLocalTime() : null;
+        } catch (IOException e) {
+            warn("일지를 합치지 못했습니다: " + e.getMessage());
+            return;
+        }
         int[] choice = JournalMatch.ask(this, List.of(new JournalMatch.Item(date, gpx.fileName(), start)), Map.of(date, journals), true);
         if (choice == null || choice[0] == JournalMatch.NEW) return;
         DiaryStore.Track journal = journals.get(choice[0]);
@@ -747,7 +754,13 @@ final class MainFrame extends JFrame {
     private boolean putInJournal(LocalDate date, Path journal, Path gpx, TrackSummary summary) {
         if (!save()) return false;
         String name = diary.form().get(DiaryForm.Field.NAME);
-        TimeChoice choice = new TimeChoice(date, diary.form(), summary);
+        TimeChoice choice;
+        try {
+            choice = new TimeChoice(date, diary.form(), summary);
+        } catch (IOException e) {
+            warn("GPX를 불러오지 못했습니다: " + e.getMessage());
+            return false;
+        }
         String lead = "지금 고른 일지에 이 GPX를 넣을까요?\n일지: " + date + " " + (name.isEmpty() ? "하루 일기" : name)
                 + "\nGPX: " + (summary.hasTime() ? choice.gpxDate + " " : "") + summary.name();
         Object[] options = {"이 일지에 넣기", "새 일지로 추가", "취소"};
@@ -772,7 +785,7 @@ final class MainFrame extends JFrame {
                 matchJournal(date, gpx.file(), gpx.file(), gpx.summary(), choice);
             }
         } catch (IOException e) {
-            diary.setStatus("일지를 읽지 못했습니다: " + e.getMessage());
+            warn("일지를 GPX에 맞추지 못했습니다: " + e.getMessage());
         }
     }
 
@@ -827,7 +840,7 @@ final class MainFrame extends JFrame {
         private final JCheckBox day;
         private final Map<DiaryForm.Field, JCheckBox> times = new EnumMap<>(DiaryForm.Field.class);
 
-        TimeChoice(LocalDate old, DiaryForm form, TrackSummary summary) {
+        TimeChoice(LocalDate old, DiaryForm form, TrackSummary summary) throws IOException {
             this.old = old;
             ZoneId zone = summary.zone();
             gpxDate = summary.hasTime() ? summary.start().atZone(zone).toLocalDate() : old;
